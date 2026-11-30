@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/auron-labs/dnsync/compare/v0.4.1...v0.5.0) (2026-11-30)
+
+
+### Features
+
+* **docker:** support godoxy labels and dnsync output routing ([78a59c2](https://github.com/auron-labs/dnsync/commit/78a59c237651816a1280b6457d8af3a1bc500f74))
+
 ## [0.4.1](https://github.com/auron-labs/dnsync/compare/v0.4.0...v0.4.1) (2026-11-19)
 
 
