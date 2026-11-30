@@ -32,36 +32,26 @@ func deriveDesiredSnapshotDetailed(provider contracts.ProviderRef, defaultTarget
 	if isExcluded(container.Labels) {
 		return nil, nil, []derivationDiagnostic{{
 			reason: "proxy.exclude",
-			hint:   "remove proxy.exclude=true to let this container publish DNS records",
+			hint:   "remove proxy.exclude, or set it to healthcheck or false, to let this container publish DNS records",
 		}}
 	}
 
 	tunnelEnabled, tunnelInvalid := tunnelLabel(container.Labels)
-	outputType, include := dnsOutputType(container.Labels)
-	if !include && !tunnelEnabled {
-		diagnostics := []derivationDiagnostic{{
-			reason: "proxy.dns=false",
-			hint:   "set proxy.dns=true or remove proxy.dns to enable DNS derivation",
-		}}
-		if tunnelInvalid {
-			diagnostics = append(diagnostics, derivationDiagnostic{reason: "invalid proxy.cloudflare.tunnel", hint: "set proxy.cloudflare.tunnel=true to enable Cloudflare Tunnel routing"})
-		}
-		return nil, nil, diagnostics
-	}
+	only, except := splitLabelList(container.Labels["dnsync.only"]), splitLabelList(container.Labels["dnsync.except"])
 
 	diagnostics := make([]derivationDiagnostic, 0, 2)
 	if tunnelInvalid {
 		diagnostics = append(diagnostics, derivationDiagnostic{
-			reason: "invalid proxy.cloudflare.tunnel",
-			hint:   "set proxy.cloudflare.tunnel=true to enable Cloudflare Tunnel routing",
+			reason: "invalid dnsync.cloudflare.tunnel",
+			hint:   "set dnsync.cloudflare.tunnel=true to enable Cloudflare Tunnel routing",
 		})
 	}
 
 	aliases := collectAliases(container)
 	if len(aliases) == 0 {
 		return nil, nil, []derivationDiagnostic{{
-			reason: "no supported alias/port",
-			hint:   "set proxy.aliases with matching proxy.<alias>.port labels, or define proxy.*.port / proxy.#.port",
+			reason: "no alias",
+			hint:   "set proxy.aliases, or add a proxy.<alias>.<field> label",
 		}}
 	}
 
@@ -103,28 +93,27 @@ func deriveDesiredSnapshotDetailed(provider contracts.ProviderRef, defaultTarget
 			}
 		}
 
-		if include {
-			target := explicitHostOverride(container.Labels, aliasName, alias.position)
-			if target == "" {
-				target = answer
-			}
-			if target == "" {
-				diagnostics = append(diagnostics, derivationDiagnostic{
-					alias:    aliasName,
-					hostname: hostname,
-					reason:   "empty_answer_target",
-					hint:     "set sources[].host_ip or proxy.*.host / proxy.<alias>.host",
-				})
-				continue
-			}
-
-			records = append(records, contracts.DesiredRecord{
-				Hostname: hostname,
-				Answer:   normalizeAnswerTarget(target),
-				Source:   source,
-				Output:   outputType,
-			})
+		target := explicitHostOverride(container.Labels, aliasName, alias.position)
+		if target == "" {
+			target = answer
 		}
+		if target == "" {
+			diagnostics = append(diagnostics, derivationDiagnostic{
+				alias:    aliasName,
+				hostname: hostname,
+				reason:   "empty_answer_target",
+				hint:     "set sources[].host_ip or proxy.*.host / proxy.<alias>.host",
+			})
+			continue
+		}
+
+		records = append(records, contracts.DesiredRecord{
+			Hostname: hostname,
+			Answer:   normalizeAnswerTarget(target),
+			Source:   source,
+			Only:     only,
+			Except:   except,
+		})
 	}
 
 	sort.Slice(records, func(i, j int) bool {
@@ -179,7 +168,7 @@ func tunnelService(container containertypes.Summary, alias aliasRef) (string, []
 }
 
 func tunnelLabel(labels map[string]string) (enabled, invalid bool) {
-	value := strings.TrimSpace(labels["proxy.cloudflare.tunnel"])
+	value := strings.TrimSpace(labels["dnsync.cloudflare.tunnel"])
 	if value == "" {
 		return false, false
 	}
@@ -233,9 +222,6 @@ func collectAliases(container containertypes.Summary) []aliasRef {
 		if alias == "" {
 			continue
 		}
-		if !hasPortForAlias(labels, alias, i+1) {
-			continue
-		}
 		if _, ok := seen[alias]; ok {
 			continue
 		}
@@ -245,11 +231,8 @@ func collectAliases(container containertypes.Summary) []aliasRef {
 
 	discovered := make([]string, 0)
 	for key := range labels {
-		alias, ok := supportedNamedPortAlias(key)
+		alias, ok := namedAliasFromLabel(key)
 		if !ok {
-			continue
-		}
-		if normalizePortValue(labels[key]) == "" {
 			continue
 		}
 		if _, exists := seen[alias]; exists {
@@ -263,10 +246,11 @@ func collectAliases(container containertypes.Summary) []aliasRef {
 		ordered = append(ordered, aliasRef{name: alias})
 	}
 
-	if len(ordered) == 0 && hasWildcardOrIndexedPort(labels) {
+	// GoDoxy applies proxy.*.<field> and proxy.#1.<field> to the container name when no alias is set.
+	if len(ordered) == 0 && hasWildcardOrIndexedLabel(labels) {
 		fallback := normalizeName(containerDisplayName(container))
 		if fallback != "" {
-			ordered = append(ordered, aliasRef{name: fallback})
+			ordered = append(ordered, aliasRef{name: fallback, position: 1})
 		}
 	}
 
@@ -281,68 +265,59 @@ func explicitHostOverride(labels map[string]string, alias string, index int) str
 		if value := normalizeAnswerTarget(labels["proxy.#"+itoa(index)+".host"]); value != "" {
 			return value
 		}
+		// proxy.hosts is GoDoxy's shortcut for proxy.#<n>.host, matched by position.
+		if hosts := strings.Split(labels["proxy.hosts"], ","); index <= len(hosts) {
+			if value := normalizeAnswerTarget(hosts[index-1]); value != "" {
+				return value
+			}
+		}
 	}
 	return normalizeAnswerTarget(labels["proxy.*.host"])
 }
 
-func hasPortForAlias(labels map[string]string, alias string, index int) bool {
-	if normalizePortValue(labels["proxy."+alias+".port"]) != "" {
-		return true
-	}
-	if index > 0 {
-		if normalizePortValue(labels["proxy.#"+itoa(index)+".port"]) != "" {
+func hasWildcardOrIndexedLabel(labels map[string]string) bool {
+	for key, value := range labels {
+		if (strings.HasPrefix(key, "proxy.*.") || strings.HasPrefix(key, "proxy.#")) && strings.TrimSpace(value) != "" {
 			return true
-		}
-	}
-	return normalizePortValue(labels["proxy.*.port"]) != ""
-}
-
-func hasWildcardOrIndexedPort(labels map[string]string) bool {
-	for key := range labels {
-		if strings.HasPrefix(key, "proxy.*.") || strings.HasPrefix(key, "proxy.#") {
-			if strings.HasSuffix(key, ".port") && normalizePortValue(labels[key]) != "" {
-				return true
-			}
 		}
 	}
 
 	return false
 }
 
-func supportedNamedPortAlias(key string) (string, bool) {
-	if !strings.HasPrefix(key, "proxy.") {
-		return "", false
-	}
-
-	parts := strings.Split(key, ".")
-	if len(parts) != 3 || parts[0] != "proxy" {
+// namedAliasFromLabel returns the alias in a proxy.<alias>.<field> label. Two-part
+// keys such as proxy.aliases and proxy.exclude are container-wide, not aliases.
+func namedAliasFromLabel(key string) (string, bool) {
+	parts := strings.SplitN(key, ".", 3)
+	if len(parts) != 3 || parts[0] != "proxy" || parts[2] == "" {
 		return "", false
 	}
 	if parts[1] == "" || parts[1] == "*" || strings.HasPrefix(parts[1], "#") {
-		return "", false
-	}
-	if parts[2] != "port" {
 		return "", false
 	}
 
 	return normalizeName(parts[1]), true
 }
 
+// isExcluded follows GoDoxy: true, proxy and all exclude the container; healthcheck alone does not.
 func isExcluded(labels map[string]string) bool {
-	value := strings.TrimSpace(strings.ToLower(labels["proxy.exclude"]))
-	return value == "true"
+	for _, value := range splitLabelList(labels["proxy.exclude"]) {
+		if value == "true" || value == "proxy" || value == "all" {
+			return true
+		}
+	}
+	return false
 }
 
-func dnsOutputType(labels map[string]string) (string, bool) {
-	value := strings.TrimSpace(strings.ToLower(labels["proxy.dns"]))
-	switch value {
-	case "", "true":
-		return "", true
-	case "false":
-		return "", false
-	default:
-		return value, true
+// splitLabelList parses a comma-separated list of output types.
+func splitLabelList(value string) []string {
+	var items []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(strings.ToLower(item)); item != "" {
+			items = append(items, item)
+		}
 	}
+	return items
 }
 
 func containerDisplayName(container containertypes.Summary) string {

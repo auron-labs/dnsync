@@ -119,7 +119,7 @@ Requires Pi-hole 6 or later.
 Requires Technitium DNS Server 15.0 or later. dnsync doesn't create the zone.
 Every record must fall inside it, so set the source's `base_domain` to the zone
 or a name under it. To manage several zones, add one output per zone and use
-the `proxy.dns` label to choose between them.
+the `dnsync.only` and `dnsync.except` labels to choose between them.
 
 ### TelltaleDNS
 
@@ -169,7 +169,7 @@ dnsync only manages a tunnel and connector it created. If a tunnel or
 container with the same name already exists, dnsync reports a conflict instead
 of taking it over.
 
-To route a container through the tunnel, add `proxy.cloudflare.tunnel=true`
+To route a container through the tunnel, add `dnsync.cloudflare.tunnel=true`
 to it. See [Container labels](#container-labels).
 
 ## State
@@ -224,27 +224,25 @@ the change succeeds. See [When something fails](architecture.md#when-something-f
 
 ## Container labels
 
-dnsync reads `proxy.*` labels on your containers. They're compatible with
-GoDoxy's labels.
-
-A container needs at least one name with a port:
+dnsync reads GoDoxy's `proxy.*` labels on your containers, plus a few
+`dnsync.*` labels of its own. A container needs at least one name:
 
 ```yaml
 labels:
   proxy.aliases: whoami
-  proxy.whoami.port: "80"
 ```
 
 | Label | Description |
 | --- | --- |
-| `proxy.aliases` | Comma-separated names for the container, such as `app,app-admin`. Each name needs a matching port label. |
-| `proxy.<name>.port` | The port for a name. A name with only this label, and no `proxy.aliases` entry, still counts. |
-| `proxy.#<n>.port` | The port for the nth name in `proxy.aliases`, counting from 1. |
-| `proxy.*.port` | A port for every name that doesn't have its own. |
-| `proxy.<name>.host`, `proxy.#<n>.host`, `proxy.*.host` | The address a record points to instead of `host_ip`. Checked in this order. |
-| `proxy.dns` | `false` gives the container no DNS records. An output type, such as `adguard` or `cloudflare`, writes its records only to outputs of that type. Unset or `true` writes to every output. |
-| `proxy.exclude` | `true` makes dnsync ignore the container completely, including for the tunnel. |
-| `proxy.cloudflare.tunnel` | `true` routes each of the container's names through the Cloudflare Tunnel. |
+| `proxy.aliases` | Comma-separated names for the container, such as `app,app-admin`. |
+| `proxy.<name>.<field>` | Any GoDoxy setting for a name, such as `proxy.app.port`. A name with only these labels, and no `proxy.aliases` entry, still counts. |
+| `proxy.*.<field>`, `proxy.#<n>.<field>` | With no other names, the container's name becomes its only name. `#<n>` is the nth name in `proxy.aliases`, counting from 1. |
+| `proxy.<name>.port`, `proxy.#<n>.port`, `proxy.*.port` | The port for a name. Only tunnel routes need one. Checked in this order. |
+| `proxy.<name>.host`, `proxy.#<n>.host`, `proxy.hosts`, `proxy.*.host` | The address a record points to instead of `host_ip`. `proxy.hosts` is a comma-separated list matched to `proxy.aliases` by position. Checked in this order. |
+| `dnsync.only` | Comma-separated output types, such as `adguard,cloudflare`. The container's records go only to outputs of those types. |
+| `dnsync.except` | Comma-separated output types that don't receive the container's records. |
+| `proxy.exclude` | `true`, `proxy`, or `all` makes dnsync ignore the container completely, including for the tunnel. `healthcheck` and `false` don't. |
+| `dnsync.cloudflare.tunnel` | `true` routes each of the container's names through the Cloudflare Tunnel. |
 
 Names are lowercased. A name without a dot gets the source's `base_domain`.
 
@@ -252,7 +250,7 @@ For tunnel routes, ports must be numbers from 1 to 65535. dnsync connects to
 the container over HTTP on its first network address, preferring IPv4. A
 tunnelled name gets a proxied CNAME to the tunnel on the tunnel's Cloudflare
 output, instead of an ordinary record there. Other outputs still get their
-usual records unless `proxy.dns` says otherwise.
+usual records unless `dnsync.only` or `dnsync.except` say otherwise.
 
 ## Example files
 

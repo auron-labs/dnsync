@@ -44,7 +44,7 @@ password_ref = "ENV:ADGUARD_PASSWORD"
 # api_token_ref = "ENV:TECHNITIUM_API_TOKEN"
 
 # Optional: Cloudflare DNS. The [outputs.tunnel] block is also optional; it
-# publishes containers labelled proxy.cloudflare.tunnel=true through a
+# publishes containers labelled dnsync.cloudflare.tunnel=true through a
 # Cloudflare Tunnel. Its source must be the name of a [[sources]] entry.
 # [[outputs]]
 # type = "cloudflare"

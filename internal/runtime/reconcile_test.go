@@ -729,8 +729,8 @@ func TestFilterDesiredForOutput(t *testing.T) {
 	source := contracts.SourceObjectRef{Provider: contracts.ProviderRef{Type: "docker", Name: "local"}, ID: "ctr-1", DisplayName: "svc"}
 	desired := []contracts.DesiredRecord{
 		{Hostname: "all.local", Answer: "10.0.0.10", Source: source},
-		{Hostname: "adguard.local", Answer: "10.0.0.11", Source: source, Output: "adguard"},
-		{Hostname: "cloudflare.local", Answer: "10.0.0.12", Source: source, Output: "cloudflare"},
+		{Hostname: "adguard.local", Answer: "10.0.0.11", Source: source, Only: []string{"adguard"}},
+		{Hostname: "cloudflare.local", Answer: "10.0.0.12", Source: source, Only: []string{"cloudflare"}},
 	}
 
 	filtered := filterDesiredForOutput(desired, provider)

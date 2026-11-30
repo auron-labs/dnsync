@@ -55,7 +55,7 @@ func TestFilterDesiredForOutputWithTunnelPriority(t *testing.T) {
 	tunnel := &tunnelPhase{binding: tunnelBinding{output: selected}, managed: &state.ManagedTunnel{TunnelID: "tunnel-id"}}
 	desired := []contracts.DesiredRecord{
 		{Hostname: "app.example.test", Answer: "10.0.0.2", Source: source},
-		{Hostname: "app.example.test", Answer: "tunnel-id.cfargotunnel.com", Source: source, Output: "cloudflare", Proxied: true},
+		{Hostname: "app.example.test", Answer: "tunnel-id.cfargotunnel.com", Source: source, Only: []string{"cloudflare"}, Proxied: true},
 	}
 	hosts := map[string]struct{}{"app.example.test": {}}
 

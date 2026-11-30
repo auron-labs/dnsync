@@ -90,14 +90,14 @@ func TestListDesired(t *testing.T) {
 			},
 		},
 		{
-			name:        "passes through proxy dns output targeting",
+			name:        "passes through dnsync.only output targeting",
 			endpoint:    "unix:///var/run/docker.sock",
 			defaultHost: "192.168.1.50",
 			containers: []containertypes.Summary{
-				containerSummary("ctr-targeted", "/edge", map[string]string{"proxy.dns": "adguard", "proxy.aliases": "edge", "proxy.edge.port": "8080"}, "running", "172.18.0.44"),
+				containerSummary("ctr-targeted", "/edge", map[string]string{"dnsync.only": "adguard", "proxy.aliases": "edge", "proxy.edge.port": "8080"}, "running", "172.18.0.44"),
 			},
 			want: []contracts.DesiredRecord{
-				{Hostname: "edge", Answer: "192.168.1.50", Source: contracts.SourceObjectRef{Provider: providerRef, ID: "ctr-targeted", DisplayName: "edge"}, Output: "adguard"},
+				{Hostname: "edge", Answer: "192.168.1.50", Source: contracts.SourceObjectRef{Provider: providerRef, ID: "ctr-targeted", DisplayName: "edge"}, Only: []string{"adguard"}},
 			},
 		},
 	}

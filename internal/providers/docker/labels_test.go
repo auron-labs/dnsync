@@ -2,6 +2,7 @@ package docker
 
 import (
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -109,42 +110,20 @@ func TestDockerLabelsSubset(t *testing.T) {
 			},
 		},
 		{
-			name:          "proxy dns false opts out of dns",
+			name:          "only and except lists are normalized",
 			defaultTarget: "192.168.1.50",
 			container: containerSummary("ctr-4c", "/svc", map[string]string{
-				"proxy.dns":      "false",
-				"proxy.aliases":  "app",
-				"proxy.app.port": "8080",
-			}, "running", "172.18.0.31"),
-			want: nil,
-		},
-		{
-			name:          "proxy dns true keeps default behavior",
-			defaultTarget: "192.168.1.50",
-			container: containerSummary("ctr-4d", "/svc", map[string]string{
-				"proxy.dns":      "true",
+				"dnsync.only":    " Cloudflare, adguard,",
+				"dnsync.except":  "AdGuard",
 				"proxy.aliases":  "app",
 				"proxy.app.port": "8080",
 			}, "running", "172.18.0.31"),
 			want: []contracts.DesiredRecord{{
 				Hostname: "app",
 				Answer:   "192.168.1.50",
-				Source:   contracts.SourceObjectRef{Provider: provider, ID: "ctr-4d", DisplayName: "svc"},
-			}},
-		},
-		{
-			name:          "proxy dns targets a specific output type",
-			defaultTarget: "192.168.1.50",
-			container: containerSummary("ctr-4e", "/svc", map[string]string{
-				"proxy.dns":      "cloudflare",
-				"proxy.aliases":  "app",
-				"proxy.app.port": "8080",
-			}, "running", "172.18.0.31"),
-			want: []contracts.DesiredRecord{{
-				Hostname: "app",
-				Answer:   "192.168.1.50",
-				Source:   contracts.SourceObjectRef{Provider: provider, ID: "ctr-4e", DisplayName: "svc"},
-				Output:   "cloudflare",
+				Source:   contracts.SourceObjectRef{Provider: provider, ID: "ctr-4c", DisplayName: "svc"},
+				Only:     []string{"cloudflare", "adguard"},
+				Except:   []string{"adguard"},
 			}},
 		},
 	}
@@ -219,7 +198,7 @@ func TestDesiredRecordDerivationDetailedReportsSafeEmptyAnswerTargetDiagnostics(
 	}
 }
 
-func TestTunnelRouteDerivationUsesIPv4AndIgnoresNormalDNSOptOut(t *testing.T) {
+func TestTunnelRouteDerivationUsesIPv4(t *testing.T) {
 	t.Parallel()
 
 	provider := contracts.ProviderRef{Type: "docker", Name: "local"}
@@ -228,10 +207,9 @@ func TestTunnelRouteDerivationUsesIPv4AndIgnoresNormalDNSOptOut(t *testing.T) {
 		Names: []string{"/web"},
 		State: containertypes.StateRunning,
 		Labels: map[string]string{
-			"proxy.cloudflare.tunnel": "TrUe",
-			"proxy.dns":               "false",
-			"proxy.aliases":           "app",
-			"proxy.app.port":          "8080",
+			"dnsync.cloudflare.tunnel": "TrUe",
+			"proxy.aliases":            "app",
+			"proxy.app.port":           "8080",
 		},
 		NetworkSettings: &containertypes.NetworkSettingsSummary{Networks: map[string]*network.EndpointSettings{
 			"z-network": {NetworkID: "network-v6", IPAddress: netip.MustParseAddr("2001:db8::10")},
@@ -239,9 +217,9 @@ func TestTunnelRouteDerivationUsesIPv4AndIgnoresNormalDNSOptOut(t *testing.T) {
 		}},
 	}
 
-	records, routes, diagnostics := deriveDesiredSnapshotDetailed(provider, "", "example.test", container)
-	if len(records) != 0 {
-		t.Fatalf("expected proxy.dns=false to suppress ordinary records, got %+v", records)
+	records, routes, diagnostics := deriveDesiredSnapshotDetailed(provider, "192.168.1.50", "example.test", container)
+	if len(records) != 1 {
+		t.Fatalf("expected one ordinary record, got %+v", records)
 	}
 	if len(diagnostics) != 0 {
 		t.Fatalf("expected no tunnel diagnostics, got %+v", diagnostics)
@@ -258,12 +236,11 @@ func TestTunnelRouteDerivationRejectsInvalidPort(t *testing.T) {
 	t.Parallel()
 
 	container := containerSummary("ctr-invalid-tunnel", "/web", map[string]string{
-		"proxy.cloudflare.tunnel": "true",
-		"proxy.dns":               "false",
-		"proxy.aliases":           "app",
-		"proxy.app.port":          "65536",
+		"dnsync.cloudflare.tunnel": "true",
+		"proxy.aliases":            "app",
+		"proxy.app.port":           "65536",
 	}, "running", "10.0.0.10")
-	_, routes, diagnostics := deriveDesiredSnapshotDetailed(contracts.ProviderRef{Type: "docker", Name: "local"}, "", "", container)
+	_, routes, diagnostics := deriveDesiredSnapshotDetailed(contracts.ProviderRef{Type: "docker", Name: "local"}, "192.168.1.50", "", container)
 	if len(routes) != 0 {
 		t.Fatalf("expected invalid tunnel port to produce no route, got %+v", routes)
 	}
@@ -288,53 +265,67 @@ func TestExcludedContainersProduceNoDesiredRecords(t *testing.T) {
 	}
 }
 
-func TestUnsupportedContainersProduceNoDesiredRecords(t *testing.T) {
+func TestGoDoxyLabelCompatibility(t *testing.T) {
 	t.Parallel()
 
-	provider := contracts.ProviderRef{Type: "docker", Name: "local"}
 	tests := []struct {
-		name      string
-		labels    map[string]string
-		wantCount int
+		name   string
+		labels map[string]string
+		want   map[string]string // hostname -> answer
 	}{
 		{
-			name: "aliases without supported port labels are ignored",
-			labels: map[string]string{
-				"proxy.aliases": "api, admin",
-			},
+			name:   "aliases need no port label",
+			labels: map[string]string{"proxy.aliases": "api, admin"},
+			want:   map[string]string{"api": "192.168.1.50", "admin": "192.168.1.50"},
 		},
 		{
-			name: "host-only labels are ignored",
-			labels: map[string]string{
-				"proxy.api.host": "api.internal",
-			},
+			name:   "any proxy.<alias>.<field> label defines an alias",
+			labels: map[string]string{"proxy.api.host": "10.0.0.5", "proxy.web.homepage.show": "false"},
+			want:   map[string]string{"api": "10.0.0.5", "web": "192.168.1.50"},
 		},
 		{
-			name: "exclude label alone does not trigger fallback hostname",
-			labels: map[string]string{
-				"proxy.exclude": "false",
-			},
+			name:   "proxy.hosts maps hosts to aliases by position",
+			labels: map[string]string{"proxy.aliases": "api,admin,web", "proxy.hosts": "10.0.0.5,,10.0.0.7"},
+			want:   map[string]string{"api": "10.0.0.5", "admin": "192.168.1.50", "web": "10.0.0.7"},
 		},
 		{
-			name: "local aliases with matching port labels still need a host target",
-			labels: map[string]string{
-				"proxy.aliases": "api, admin",
-				"proxy.#2.port": "8080",
-			},
+			name:   "wildcard label falls back to the container name",
+			labels: map[string]string{"proxy.*.healthcheck.path": "/ping", "proxy.#1.host": "10.0.0.9"},
+			want:   map[string]string{"svc": "10.0.0.9"},
+		},
+		{
+			name:   "container-wide labels alone define no alias",
+			labels: map[string]string{"proxy.exclude": "false", "proxy.network": "web"},
+			want:   map[string]string{},
+		},
+		{
+			name:   "exclude healthcheck keeps dns",
+			labels: map[string]string{"proxy.exclude": "healthcheck", "proxy.aliases": "api"},
+			want:   map[string]string{"api": "192.168.1.50"},
+		},
+		{
+			name:   "exclude proxy drops dns",
+			labels: map[string]string{"proxy.exclude": "healthcheck, proxy", "proxy.aliases": "api"},
+			want:   map[string]string{},
+		},
+		{
+			name:   "exclude all drops dns",
+			labels: map[string]string{"proxy.exclude": "ALL", "proxy.aliases": "api"},
+			want:   map[string]string{},
 		},
 	}
 
+	provider := contracts.ProviderRef{Type: "docker", Name: "local"}
 	for _, tt := range tests {
-		caseData := tt
-		t.Run(caseData.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := deriveDesiredRecords(provider, "", "", containerSummary("ctr-6", "/svc", caseData.labels, "running", "172.18.0.60"))
-			if len(got) != caseData.wantCount {
-				t.Fatalf("expected %d desired records, got %d (%+v)", caseData.wantCount, len(got), got)
+			got := make(map[string]string)
+			for _, record := range deriveDesiredRecords(provider, "192.168.1.50", "", containerSummary("ctr-6", "/svc", tt.labels, "running", "172.18.0.60")) {
+				got[record.Hostname] = record.Answer
 			}
-			if caseData.wantCount == 1 && got[0].Hostname != "admin" {
-				t.Fatalf("expected only admin alias to remain eligible, got %+v", got)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -386,7 +377,7 @@ func assertDesiredRecordsEqual(t *testing.T, got, want []contracts.DesiredRecord
 	}
 
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Fatalf("unexpected desired record at %d: got %+v want %+v", i, got[i], want[i])
 		}
 	}

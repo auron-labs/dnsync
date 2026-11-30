@@ -94,8 +94,8 @@ func TestAppReconcileOnceFiltersDesiredRecordsPerOutput(t *testing.T) {
 	app.store = store
 	setTestProviders(app, testRuntimeDeps(RetryPolicy{}, 0), []contracts.Source{&startupSourceStub{provider: sourceRef.Provider, desired: []contracts.DesiredRecord{
 		{Hostname: "shared.local", Answer: "10.0.0.10", Source: sourceRef},
-		{Hostname: "adguard.local", Answer: "10.0.0.11", Source: sourceRef, Output: "adguard"},
-		{Hostname: "cloudflare.local", Answer: "10.0.0.12", Source: sourceRef, Output: "cloudflare"},
+		{Hostname: "adguard.local", Answer: "10.0.0.11", Source: sourceRef, Only: []string{"adguard"}},
+		{Hostname: "cloudflare.local", Answer: "10.0.0.12", Source: sourceRef, Except: []string{"adguard"}},
 	}}}, []contracts.Output{adguardOutput, cloudflareOutput})
 
 	if err := app.reconcileOnce(context.Background()); err != nil {
@@ -109,12 +109,12 @@ func TestAppReconcileOnceFiltersDesiredRecordsPerOutput(t *testing.T) {
 		t.Fatalf("expected 2 cloudflare create calls, got %d", got)
 	}
 	for _, record := range adguardOutput.created {
-		if record.Output == "cloudflare" {
+		if record.Hostname == "cloudflare.local" {
 			t.Fatalf("adguard output received cloudflare-only record: %+v", adguardOutput.created)
 		}
 	}
 	for _, record := range cloudflareOutput.created {
-		if record.Output == "adguard" {
+		if record.Hostname == "adguard.local" {
 			t.Fatalf("cloudflare output received adguard-only record: %+v", cloudflareOutput.created)
 		}
 	}
@@ -2021,7 +2021,7 @@ func TestReconcileRetriesFullPassAfterTransientCloudflareCreateFailure(t *testin
 			Hostname: "app.local",
 			Answer:   "10.0.0.10",
 			Source:   contracts.SourceObjectRef{Provider: provider, ID: "ctr-1", DisplayName: "svc"},
-			Output:   "cloudflare",
+			Only:     []string{"cloudflare"},
 		}},
 	}
 	output := &transientOutputStub{

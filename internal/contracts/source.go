@@ -20,8 +20,10 @@ type DesiredRecord struct {
 	Hostname string
 	Answer   string
 	Source   SourceObjectRef
-	Output   string
-	Proxied  bool
+	// Only and Except restrict which output types receive the record.
+	Only    []string
+	Except  []string
+	Proxied bool
 }
 
 type DesiredTunnelRoute struct {

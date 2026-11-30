@@ -11,18 +11,17 @@ with your container's name. The `reason` and `hint` fields say what's wrong.
 
 | Reason | Fix |
 | --- | --- |
-| `no supported alias/port` | Give the container a name with a port, such as `proxy.aliases: app` and `proxy.app.port: "80"`. See [Container labels](configuration.md#container-labels). |
+| `no alias` | Give the container a name, such as `proxy.aliases: app`. See [Container labels](configuration.md#container-labels). |
 | `empty_answer_target` | dnsync has no address for the record. Set `host_ip` on the source, or add a `proxy.<name>.host` label. |
-| `proxy.dns=false` | The container opted out of DNS. Remove the label or set it to `true`. |
-| `proxy.exclude` | The container opted out of dnsync. Remove `proxy.exclude=true`. |
+| `proxy.exclude` | The container opted out of dnsync. Remove `proxy.exclude`, or set it to `healthcheck`. |
 
 If no such line appears, check these:
 
 - **The name already has a record.** dnsync never replaces a record you
   created. Delete yours, then restart dnsync or the container, and dnsync
   creates its own.
-- **`proxy.dns` names another output type.** The record only goes to outputs
-  of that type.
+- **`dnsync.only` or `dnsync.except` rules out the output.** The record only
+  goes to outputs those labels allow.
 - **The container belongs to an excluded Compose project.** Check
   `exclude_compose_projects` in your source.
 - **The DNS server has two identical records for the name.** dnsync logs

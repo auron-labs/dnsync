@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -233,7 +234,7 @@ func (a *App) reconcileOnce(ctx context.Context) error {
 				Hostname: route.Hostname,
 				Answer:   tunnel.managed.TunnelID + ".cfargotunnel.com",
 				Source:   route.Source,
-				Output:   "cloudflare",
+				Only:     []string{"cloudflare"},
 				Proxied:  true,
 			})
 		}
@@ -304,7 +305,7 @@ func filterDesiredForOutputWithTunnelPriority(desired []contracts.DesiredRecord,
 	filtered := make([]contracts.DesiredRecord, 0, len(desired))
 	outputType := strings.TrimSpace(strings.ToLower(output.Type))
 	for _, record := range desired {
-		if record.Output != "" && strings.TrimSpace(strings.ToLower(record.Output)) != outputType {
+		if (len(record.Only) > 0 && !slices.Contains(record.Only, outputType)) || slices.Contains(record.Except, outputType) {
 			continue
 		}
 		if outputType == "cloudflare" {

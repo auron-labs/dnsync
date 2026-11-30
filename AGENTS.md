@@ -51,8 +51,8 @@ CI also runs GoReleaser config validation via `goreleaser check`; run it locally
 
 - Output secrets should use refs such as `password_ref = "ENV:ADGUARD_PASSWORD"` or `api_key_ref = "ENV:CLOUDFLARE_API_KEY"`; do not add examples with real inline secrets.
 - Docker sources accept `unix://` or `tcp://` endpoints. For local socket deployments, set `sources[].host_ip` unless each record has an explicit host override label.
-- Docker label derivation is GoDoxy-compatible: `proxy.aliases` plus `proxy.<alias>.port`, `proxy.#<n>.port`, or `proxy.*.port`; `proxy.exclude=true` disables a container and `proxy.dns=false` disables DNS derivation.
-- `proxy.dns=<output-type>` routes a desired record to one output type; blank/true records are eligible for all enabled outputs.
+- Docker label derivation follows GoDoxy: aliases come from `proxy.aliases` or any `proxy.<alias>.<field>` label (container name when only `proxy.*`/`proxy.#<n>` labels exist); ports are only needed for tunnel routes; `proxy.exclude` values `true`, `proxy`, or `all` disable a container. Only add `dnsync.*` labels, never new `proxy.*` ones, since GoDoxy rejects unknown `proxy.*` keys.
+- `dnsync.only=<types>` restricts a container's records to the listed output types; `dnsync.except=<types>` excludes them. Both are comma-separated; unset records go to all enabled outputs.
 
 ## Testing
 

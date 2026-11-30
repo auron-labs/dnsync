@@ -28,8 +28,8 @@ Where dnsync can tag records with a comment, it deletes them itself after the
 ## Using several DNS servers
 
 Every container's records go to every enabled output. To send a container's
-records to only one kind of server, label it with that output type, such as
-`proxy.dns=cloudflare`. See [Container labels](configuration.md#container-labels).
+records to only some kinds of server, label it with `dnsync.only` or
+`dnsync.except` and the output types, such as `dnsync.only=cloudflare`. See [Container labels](configuration.md#container-labels).
 
 ## AdGuard Home
 
@@ -112,7 +112,7 @@ api_token_ref = "ENV:TECHNITIUM_API_TOKEN"
 ```
 
 To manage more than one zone, add an output for each zone and route containers
-with `proxy.dns`.
+with `dnsync.only` and `dnsync.except`.
 
 **Good to know:**
 

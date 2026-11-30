@@ -305,21 +305,17 @@ func hasRelevantWatchLabels(labels map[string]string) bool {
 		return false
 	}
 
-	for i, alias := range strings.Split(labels["proxy.aliases"], ",") {
-		alias = normalizeName(alias)
-		if alias == "" {
-			continue
-		}
-		if hasPortForAlias(labels, alias, i+1) {
+	for _, alias := range strings.Split(labels["proxy.aliases"], ",") {
+		if normalizeName(alias) != "" {
 			return true
 		}
 	}
 
-	for key, value := range labels {
-		if _, ok := supportedNamedPortAlias(key); ok && normalizePortValue(value) != "" {
+	for key := range labels {
+		if _, ok := namedAliasFromLabel(key); ok {
 			return true
 		}
 	}
 
-	return hasWildcardOrIndexedPort(labels)
+	return hasWildcardOrIndexedLabel(labels)
 }
