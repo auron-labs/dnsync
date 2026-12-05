@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/auron-labs/dnsync/compare/v0.5.0...v0.6.0) (2026-12-05)
+
+
+### Features
+
+* **tunnel:** run cloudflared connector inside dnsync ([44d5509](https://github.com/auron-labs/dnsync/commit/44d55096631ed84d59a8594fe571df653b5bc459))
+
 ## [0.5.0](https://github.com/auron-labs/dnsync/compare/v0.4.1...v0.5.0) (2026-11-30)
 
 
