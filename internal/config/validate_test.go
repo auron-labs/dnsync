@@ -393,14 +393,6 @@ func TestValidateCloudflareTunnelConfiguration(t *testing.T) {
 	if err := Validate(cfg); err != nil {
 		t.Fatalf("expected valid tunnel config, got %v", err)
 	}
-	if got := tunnelOutput.Tunnel.CloudflaredImage(); got != DefaultCloudflaredImage {
-		t.Fatalf("expected pinned default connector image %q, got %q", DefaultCloudflaredImage, got)
-	}
-	whitespaceImage := *tunnelOutput.Tunnel
-	whitespaceImage.ConnectorImage = "  \t "
-	if got := whitespaceImage.CloudflaredImage(); got != DefaultCloudflaredImage {
-		t.Fatalf("expected whitespace connector image to use default %q, got %q", DefaultCloudflaredImage, got)
-	}
 
 	tests := []struct {
 		name   string

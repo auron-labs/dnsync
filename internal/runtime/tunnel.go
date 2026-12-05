@@ -13,14 +13,22 @@ import (
 	"github.com/auron-labs/dnsync/internal/state"
 )
 
-// tunnelBinding ties the one configured tunnel to the concrete providers that
-// own its control plane and connector lifecycle.
+// tunnelBinding ties the one configured tunnel to the output that owns its
+// control plane and the source that supplies its routes.
 type tunnelBinding struct {
 	output       contracts.Output
 	tunnelOutput contracts.TunnelOutput
 	source       contracts.Source
-	sidecars     contracts.TunnelSidecarSource
 	config       config.TunnelConfig
+}
+
+// tunnelConnector runs the process that carries tunnel traffic.
+type tunnelConnector interface {
+	// Run starts the connector for token, replacing one that uses another
+	// token.
+	Run(token string)
+	// Stop stops the connector and waits for it to exit.
+	Stop()
 }
 
 type tunnelPhase struct {
@@ -71,31 +79,13 @@ func (a *App) configuredTunnelBinding() (*tunnelBinding, bool, error) {
 	if source == nil {
 		return nil, false, fmt.Errorf("configured tunnel source %q is unavailable", configured.Tunnel.Source)
 	}
-	sidecars, ok := unwrapTunnelSidecarSource(source)
-	if !ok {
-		return nil, false, fmt.Errorf("configured tunnel source %s does not support sidecar management", providerKey(source.Provider()))
-	}
 
 	return &tunnelBinding{
 		output:       output,
 		tunnelOutput: tunnelOutput,
 		source:       source,
-		sidecars:     sidecars,
 		config:       *configured.Tunnel,
 	}, true, nil
-}
-
-func unwrapTunnelSidecarSource(source contracts.Source) (contracts.TunnelSidecarSource, bool) {
-	if sidecars, ok := source.(contracts.TunnelSidecarSource); ok {
-		return sidecars, true
-	}
-	if wrapped, ok := source.(timeoutSource); ok {
-		return unwrapTunnelSidecarSource(wrapped.base)
-	}
-	if wrapped, ok := source.(timeoutWatchableSource); ok {
-		return unwrapTunnelSidecarSource(wrapped.base)
-	}
-	return nil, false
 }
 
 func (a *App) prepareTunnel(ctx context.Context, owned state.Snapshot, routes []contracts.DesiredTunnelRoute, now time.Time) (state.Snapshot, *tunnelPhase, error) {
@@ -122,6 +112,11 @@ func (a *App) prepareTunnel(ctx context.Context, owned state.Snapshot, routes []
 	managed, existingManaged, err := ownedTunnel(owned, binding)
 	if err != nil {
 		return owned, nil, err
+	}
+	if managed != nil && managed.LegacySidecarID != "" {
+		// Cleared by the route state save below, so this is logged once.
+		a.deps.Logger.Warn("dnsync now runs the Cloudflare connector itself; remove the cloudflared container an earlier version started", "container_id", managed.LegacySidecarID)
+		managed.LegacySidecarID = ""
 	}
 	routeState, expiring := mergeTunnelRoutes(managed, routes, now, a.deps.RemovalGrace)
 	if managed != nil {
@@ -150,7 +145,6 @@ func (a *App) prepareTunnel(ctx context.Context, owned state.Snapshot, routes []
 			AccountID:     binding.config.AccountID,
 			Name:          created.Name,
 			TunnelID:      created.ID,
-			Image:         binding.config.CloudflaredImage(),
 			Routes:        routeState,
 			LastAppliedAt: now,
 		}
@@ -181,19 +175,6 @@ func (a *App) prepareTunnel(ctx context.Context, owned state.Snapshot, routes []
 			return owned, nil, outputMutationError{provider: binding.output.Provider(), err: fmt.Errorf("revalidate Cloudflare tunnel: %w", err)}
 		}
 		if ensured.ID != managed.TunnelID {
-			// The old connector is daemon-owned by persisted ID/name. Remove it
-			// before changing state so the stable name can never be used to adopt
-			// a connector belonging to the old tunnel identity.
-			if managed.SidecarID != "" {
-				if err := binding.sidecars.DeleteTunnelSidecar(ctx, managed.SidecarID, tunnelSidecarSpec(managed, nil)); err != nil {
-					return owned, nil, outputMutationError{provider: binding.output.Provider(), err: fmt.Errorf("remove stale Cloudflare connector: %w", err)}
-				}
-				managed.SidecarID = ""
-				owned = replaceOwnedTunnel(owned, binding, managed)
-				if err := a.store.Save(owned); err != nil {
-					return owned, nil, fmt.Errorf("persist removed stale Cloudflare connector state: %w", err)
-				}
-			}
 			managed.TunnelID = ensured.ID
 			managed.Name = ensured.Name
 			owned = replaceOwnedTunnel(owned, binding, managed)
@@ -208,24 +189,9 @@ func (a *App) prepareTunnel(ctx context.Context, owned state.Snapshot, routes []
 	if err != nil {
 		return owned, nil, outputMutationError{provider: binding.output.Provider(), err: fmt.Errorf("get Cloudflare tunnel token: %w", err)}
 	}
-	sidecarID, err := binding.sidecars.EnsureTunnelSidecar(ctx, contracts.TunnelSidecarSpec{
-		Output:     managed.Output,
-		TunnelID:   managed.TunnelID,
-		Name:       managed.Name,
-		Image:      managed.Image,
-		Token:      token,
-		NetworkIDs: tunnelRouteNetworkIDs(routeState),
-	})
-	if err != nil {
-		return owned, nil, outputMutationError{provider: binding.output.Provider(), err: fmt.Errorf("ensure Cloudflare connector: %w", err)}
-	}
-	if managed.SidecarID != sidecarID {
-		managed.SidecarID = sidecarID
-		owned = replaceOwnedTunnel(owned, binding, managed)
-		if err := a.store.Save(owned); err != nil {
-			return owned, nil, fmt.Errorf("persist Cloudflare connector state: %w", err)
-		}
-	}
+	// A recreated tunnel has a new token, so this also replaces a connector
+	// still serving the old tunnel.
+	a.connector.Run(token)
 	if err := binding.tunnelOutput.ConfigureTunnel(ctx, managed.AccountID, managed.TunnelID, desiredRoutes(routeState)); err != nil {
 		return owned, nil, outputMutationError{provider: binding.output.Provider(), err: fmt.Errorf("configure Cloudflare tunnel ingress: %w", err)}
 	}
@@ -237,8 +203,8 @@ func (a *App) prepareTunnel(ctx context.Context, owned state.Snapshot, routes []
 }
 
 // finishTunnel performs only the mutations that must happen after DNS has
-// successfully removed expired CNAMEs: ingress/network first, then connector,
-// then the remotely-managed tunnel.
+// successfully removed expired CNAMEs: ingress first, then connector, then the
+// remotely-managed tunnel.
 func (a *App) finishTunnel(ctx context.Context, owned state.Snapshot, phase *tunnelPhase, now time.Time) (state.Snapshot, error) {
 	if phase == nil || phase.managed == nil || !phase.expiring {
 		return owned, nil
@@ -262,34 +228,10 @@ func (a *App) finishTunnel(ctx context.Context, owned state.Snapshot, phase *tun
 	}
 
 	if len(live) > 0 {
-		token, err := phase.binding.tunnelOutput.TunnelToken(ctx, managed.AccountID, managed.TunnelID)
-		if err != nil {
-			return owned, outputMutationError{provider: managed.Output, err: fmt.Errorf("get Cloudflare tunnel token for network cleanup: %w", err)}
-		}
-		sidecarID, err := phase.binding.sidecars.EnsureTunnelSidecar(ctx, contracts.TunnelSidecarSpec{Output: managed.Output, TunnelID: managed.TunnelID, Name: managed.Name, Image: managed.Image, Token: token, NetworkIDs: tunnelRouteNetworkIDs(live)})
-		if err != nil {
-			return owned, outputMutationError{provider: managed.Output, err: fmt.Errorf("reconcile Cloudflare connector networks: %w", err)}
-		}
-		if managed.SidecarID != sidecarID {
-			managed.SidecarID = sidecarID
-			owned = replaceOwnedTunnel(owned, &phase.binding, managed)
-			if err := a.store.Save(owned); err != nil {
-				return owned, fmt.Errorf("persist Cloudflare connector network state: %w", err)
-			}
-		}
 		return owned, nil
 	}
 
-	if managed.SidecarID != "" {
-		if err := phase.binding.sidecars.DeleteTunnelSidecar(ctx, managed.SidecarID, tunnelSidecarSpec(managed, nil)); err != nil {
-			return owned, outputMutationError{provider: managed.Output, err: fmt.Errorf("remove Cloudflare connector: %w", err)}
-		}
-	}
-	managed.SidecarID = ""
-	owned = replaceOwnedTunnel(owned, &phase.binding, managed)
-	if err := a.store.Save(owned); err != nil {
-		return owned, fmt.Errorf("persist removed Cloudflare connector state: %w", err)
-	}
+	a.connector.Stop()
 	if err := phase.binding.tunnelOutput.DeleteTunnel(ctx, managed.AccountID, managed.TunnelID); err != nil {
 		return owned, outputMutationError{provider: managed.Output, err: fmt.Errorf("delete Cloudflare tunnel: %w", err)}
 	}
@@ -298,10 +240,6 @@ func (a *App) finishTunnel(ctx context.Context, owned state.Snapshot, phase *tun
 		return owned, fmt.Errorf("persist removed Cloudflare tunnel state: %w", err)
 	}
 	return owned, nil
-}
-
-func tunnelSidecarSpec(managed *state.ManagedTunnel, networkIDs []string) contracts.TunnelSidecarSpec {
-	return contracts.TunnelSidecarSpec{Output: managed.Output, TunnelID: managed.TunnelID, Name: managed.Name, Image: managed.Image, NetworkIDs: networkIDs}
 }
 
 // ownedTunnel reports false when no managed tunnel snapshot matches the binding.
@@ -322,9 +260,6 @@ func ownedTunnel(owned state.Snapshot, binding *tunnelBinding) (*state.ManagedTu
 		return nil, false, errors.New("managed tunnel state does not match configured output/source identity")
 	}
 	result := matches[0]
-	if result.Image == "" {
-		result.Image = binding.config.CloudflaredImage()
-	}
 	return &result, true, nil
 }
 
@@ -336,7 +271,7 @@ func mergeTunnelRoutes(managed *state.ManagedTunnel, desired []contracts.Desired
 		}
 	}
 	for _, route := range desired {
-		current[normalizeHostname(route.Hostname)] = state.ManagedTunnelRoute{Hostname: route.Hostname, Service: route.Service, Source: route.Source, NetworkIDs: append([]string(nil), route.NetworkIDs...)}
+		current[normalizeHostname(route.Hostname)] = state.ManagedTunnelRoute{Hostname: route.Hostname, Service: route.Service, Source: route.Source}
 	}
 	desiredKeys := make(map[string]struct{}, len(desired))
 	for _, route := range desired {
@@ -381,25 +316,8 @@ func activeTunnelRoutes(routes []state.ManagedTunnelRoute, now time.Time) []stat
 func desiredRoutes(routes []state.ManagedTunnelRoute) []contracts.DesiredTunnelRoute {
 	result := make([]contracts.DesiredTunnelRoute, 0, len(routes))
 	for _, route := range routes {
-		result = append(result, contracts.DesiredTunnelRoute{Hostname: route.Hostname, Service: route.Service, Source: route.Source, NetworkIDs: append([]string(nil), route.NetworkIDs...)})
+		result = append(result, contracts.DesiredTunnelRoute{Hostname: route.Hostname, Service: route.Service, Source: route.Source})
 	}
-	return result
-}
-
-func tunnelRouteNetworkIDs(routes []state.ManagedTunnelRoute) []string {
-	set := make(map[string]struct{})
-	for _, route := range routes {
-		for _, networkID := range route.NetworkIDs {
-			if networkID = strings.TrimSpace(networkID); networkID != "" {
-				set[networkID] = struct{}{}
-			}
-		}
-	}
-	result := make([]string, 0, len(set))
-	for networkID := range set {
-		result = append(result, networkID)
-	}
-	sort.Strings(result)
 	return result
 }
 

@@ -28,8 +28,11 @@ To limit this, connect dnsync to Docker through a socket proxy that allows only
 the calls it needs. See
 [Use a Docker socket proxy](deployment.md#use-a-docker-socket-proxy).
 
-dnsync needs write access to Docker only for the Cloudflare Tunnel, where it
-runs the `cloudflared` container.
+dnsync only reads from Docker. It never creates, changes, or removes
+containers.
+
+The Cloudflare Tunnel connector runs as a child process of dnsync. It receives
+the tunnel token and none of dnsync's other environment variables.
 
 ## Files
 

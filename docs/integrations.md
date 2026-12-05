@@ -161,6 +161,10 @@ containers through a [Cloudflare Tunnel](configuration.md#cloudflare-tunnel).
 - The zone ID, shown on the zone's overview page in the Cloudflare dashboard.
 - An API token with **Zone → DNS → Edit** permission for that zone. For a
   tunnel, the token also needs **Account → Cloudflare Tunnel → Edit**.
+  [This link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=dnsync)
+  opens the token form with the DNS permission filled in. Change **Zone
+  Resources** from all zones to your zone, and add the tunnel permission if
+  you need it.
 
 ```toml
 [[outputs]]

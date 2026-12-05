@@ -12,6 +12,12 @@ local linters = new Mapping<String, Step> {
   ["check_executables_have_shebangs"] = Builtins.check_executables_have_shebangs
   ["check_merge_conflict"] = Builtins.check_merge_conflict
   ["check_symlinks"] = Builtins.check_symlinks
+  ["config_schema"] {
+    glob = List("go.mod", "internal/config/**/*.go", "config.schema.json")
+    check = "go run ./internal/config/genschema | diff -u config.schema.json -"
+    fix = "go run ./internal/config/genschema -o config.schema.json"
+    stage = List("config.schema.json")
+  }
   ["dclint"] = (Builtins.dclint) {
     exclude = List("deploy/compose/live-test/adguard/**")
   }

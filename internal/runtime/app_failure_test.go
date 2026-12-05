@@ -301,7 +301,7 @@ func TestAppReconcileOnceFinishesTunnelWhenUnrelatedOutputFails(t *testing.T) {
 	now := time.Now().UTC()
 	tunnelOutput := &tunnelLifecycleOutput{ref: contracts.ProviderRef{Type: "cloudflare", Name: "primary"}}
 	source := &tunnelLifecycleSource{ref: contracts.ProviderRef{Type: "docker", Name: "local"}}
-	app := newTunnelLifecycleApp(t, tunnelOutput, source)
+	app := newTunnelLifecycleApp(t, tunnelOutput, source, &fakeConnector{})
 	unrelated := &scriptedOutputStub{provider: contracts.ProviderRef{Type: "adguard", Name: "primary"}, failLists: 1}
 	app.outputs = append(app.outputs, unrelated)
 
@@ -310,7 +310,7 @@ func TestAppReconcileOnceFinishesTunnelWhenUnrelatedOutputFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load state: %v", err)
 	}
-	owned.ManagedTunnels = []state.ManagedTunnel{{Output: tunnelOutput.ref, Source: source.ref, AccountID: "account", Name: "main", TunnelID: "tunnel", Image: "cloudflared:test", RemoveAfter: &expired}}
+	owned.ManagedTunnels = []state.ManagedTunnel{{Output: tunnelOutput.ref, Source: source.ref, AccountID: "account", Name: "main", TunnelID: "tunnel", RemoveAfter: &expired}}
 	if err := app.store.Save(owned); err != nil {
 		t.Fatalf("seed state: %v", err)
 	}

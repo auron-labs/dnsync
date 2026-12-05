@@ -217,7 +217,7 @@ func TestTunnelRouteDerivationUsesIPv4(t *testing.T) {
 		}},
 	}
 
-	records, routes, diagnostics := deriveDesiredSnapshotDetailed(provider, "192.168.1.50", "example.test", container)
+	records, routes, diagnostics := deriveDesiredSnapshotDetailed(provider, "192.168.1.50", "example.test", container, nil)
 	if len(records) != 1 {
 		t.Fatalf("expected one ordinary record, got %+v", records)
 	}
@@ -227,8 +227,29 @@ func TestTunnelRouteDerivationUsesIPv4(t *testing.T) {
 	if len(routes) != 1 {
 		t.Fatalf("expected one tunnel route, got %+v", routes)
 	}
-	if routes[0].Service != "http://10.0.0.10:8080" || len(routes[0].NetworkIDs) != 1 || routes[0].NetworkIDs[0] != "network-v4" {
-		t.Fatalf("expected deterministic IPv4 service/network, got %+v", routes[0])
+	if routes[0].Service != "http://10.0.0.10:8080" {
+		t.Fatalf("expected deterministic IPv4 service, got %+v", routes[0])
+	}
+}
+
+func TestTunnelRouteDerivationPrefersNetworkSharedWithDnsync(t *testing.T) {
+	t.Parallel()
+
+	container := containertypes.Summary{
+		ID:     "ctr-tunnel",
+		Names:  []string{"/web"},
+		State:  containertypes.StateRunning,
+		Labels: map[string]string{"dnsync.cloudflare.tunnel": "true", "proxy.aliases": "app", "proxy.app.port": "8080"},
+		NetworkSettings: &containertypes.NetworkSettingsSummary{Networks: map[string]*network.EndpointSettings{
+			"app_default": {NetworkID: "app", IPAddress: netip.MustParseAddr("172.18.0.5")},
+			"proxy":       {NetworkID: "proxy", IPAddress: netip.MustParseAddr("172.20.0.7")},
+		}},
+	}
+	local := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("172.20.0.0/16")}
+
+	_, routes, _ := deriveDesiredSnapshotDetailed(contracts.ProviderRef{Type: "docker", Name: "local"}, "", "example.test", container, local)
+	if len(routes) != 1 || routes[0].Service != "http://172.20.0.7:8080" {
+		t.Fatalf("expected the route to use the network dnsync is on, got %+v", routes)
 	}
 }
 
@@ -240,7 +261,7 @@ func TestTunnelRouteDerivationRejectsInvalidPort(t *testing.T) {
 		"proxy.aliases":            "app",
 		"proxy.app.port":           "65536",
 	}, "running", "10.0.0.10")
-	_, routes, diagnostics := deriveDesiredSnapshotDetailed(contracts.ProviderRef{Type: "docker", Name: "local"}, "192.168.1.50", "", container)
+	_, routes, diagnostics := deriveDesiredSnapshotDetailed(contracts.ProviderRef{Type: "docker", Name: "local"}, "192.168.1.50", "", container, nil)
 	if len(routes) != 0 {
 		t.Fatalf("expected invalid tunnel port to produce no route, got %+v", routes)
 	}

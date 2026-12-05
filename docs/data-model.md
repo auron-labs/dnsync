@@ -55,7 +55,7 @@ The file is JSON. You can read it to see what dnsync is tracking:
 | `provenance` | The server's ID for the record, plus the installation ID from its comment. Only Technitium and Cloudflare fill this in. |
 | `last_applied_at` | When dnsync last wrote the record. |
 | `remove_after` | Set while the container is gone. dnsync removes the record after this time. |
-| `managed_tunnels` | The Cloudflare Tunnel and `cloudflared` container dnsync runs, and the containers routed through it. |
+| `managed_tunnels` | The Cloudflare Tunnel dnsync created, and the containers routed through it. |
 
 dnsync never stores the tunnel's connector token. It fetches a fresh one from
 Cloudflare when needed.

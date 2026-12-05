@@ -13,6 +13,7 @@ import (
 	"github.com/cenkalti/backoff/v5"
 
 	"github.com/auron-labs/dnsync/internal/config"
+	"github.com/auron-labs/dnsync/internal/connector"
 	"github.com/auron-labs/dnsync/internal/contracts"
 	"github.com/auron-labs/dnsync/internal/state"
 )
@@ -27,6 +28,8 @@ type App struct {
 	store    *state.Store
 	sources  []contracts.Source
 	outputs  []contracts.Output
+	// connector carries Cloudflare Tunnel traffic for the configured tunnel.
+	connector tunnelConnector
 	// failing is set while consecutive passes fail, so only the first failure
 	// is logged at error level.
 	failing bool
@@ -78,6 +81,9 @@ func (a *App) Run(ctx context.Context) error {
 	a.deps = deps
 	a.store = store
 	a.setProviders(sources, outputs, deps)
+	cloudflared := connector.New(ctx, deps.Logger)
+	defer cloudflared.Stop()
+	a.connector = cloudflared
 
 	deps.Logger.Info("starting dnsync runtime", "sources", len(sources), "outputs", len(outputs), "state_path", resolved.State.Path, "log_level", resolved.Logging.Level)
 	if _, err := a.runReconcile(ctx, "startup"); err != nil {

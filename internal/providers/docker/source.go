@@ -29,7 +29,6 @@ type Provider struct {
 	baseDomain              string
 	excludedComposeProjects map[string]struct{}
 	client                  apiClient
-	sidecars                tunnelSidecarClient
 	logger                  *slog.Logger
 }
 
@@ -49,7 +48,6 @@ func New(cfg config.SourceConfig, logger *slog.Logger) (*Provider, error) {
 		baseDomain:              normalizeName(cfg.BaseDomain),
 		excludedComposeProjects: composeProjectSet(cfg.ExcludeComposeProjects),
 		client:                  cli,
-		sidecars:                mobyTunnelSidecarClient{client: cli},
 		logger:                  logger,
 	}, nil
 }
@@ -84,6 +82,7 @@ func (p *Provider) ListDesired(ctx context.Context) (contracts.DesiredSnapshot, 
 		"provider", providerKey(p.ref),
 	)
 
+	local := localNetworks()
 	desired := contracts.DesiredSnapshot{}
 	for _, container := range result.Items {
 		if container.State != containertypes.StateRunning {
@@ -104,7 +103,7 @@ func (p *Provider) ListDesired(ctx context.Context) (contracts.DesiredSnapshot, 
 			continue
 		}
 
-		records, routes, diagnostics := deriveDesiredSnapshotDetailed(p.ref, p.defaultHost, p.baseDomain, container)
+		records, routes, diagnostics := deriveDesiredSnapshotDetailed(p.ref, p.defaultHost, p.baseDomain, container, local)
 		for _, diagnostic := range diagnostics {
 			args := []any{
 				"provider", providerKey(p.ref),

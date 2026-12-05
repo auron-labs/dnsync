@@ -32,23 +32,23 @@ type ManagedRecord struct {
 }
 
 type ManagedTunnel struct {
-	Output        contracts.ProviderRef `json:"output"`
-	Source        contracts.ProviderRef `json:"source"`
-	AccountID     string                `json:"account_id"`
-	Name          string                `json:"name"`
-	TunnelID      string                `json:"tunnel_id"`
-	SidecarID     string                `json:"sidecar_id,omitempty"`
-	Image         string                `json:"image"`
-	Routes        []ManagedTunnelRoute  `json:"routes"`
-	LastAppliedAt time.Time             `json:"last_applied_at"`
-	RemoveAfter   *time.Time            `json:"remove_after,omitempty"`
+	Output    contracts.ProviderRef `json:"output"`
+	Source    contracts.ProviderRef `json:"source"`
+	AccountID string                `json:"account_id"`
+	Name      string                `json:"name"`
+	TunnelID  string                `json:"tunnel_id"`
+	// LegacySidecarID is the cloudflared container that earlier versions ran
+	// through Docker. It's cleared once dnsync has warned about it.
+	LegacySidecarID string               `json:"sidecar_id,omitempty"`
+	Routes          []ManagedTunnelRoute `json:"routes"`
+	LastAppliedAt   time.Time            `json:"last_applied_at"`
+	RemoveAfter     *time.Time           `json:"remove_after,omitempty"`
 }
 
 type ManagedTunnelRoute struct {
 	Hostname    string                    `json:"hostname"`
 	Service     string                    `json:"service"`
 	Source      contracts.SourceObjectRef `json:"source"`
-	NetworkIDs  []string                  `json:"network_ids,omitempty"`
 	RemoveAfter *time.Time                `json:"remove_after,omitempty"`
 }
 

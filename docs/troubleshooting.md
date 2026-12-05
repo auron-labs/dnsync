@@ -98,6 +98,11 @@ giving the name to a container.
 the tunnel has no numeric port, or isn't attached to a network. Fix the
 container's labels or networks.
 
+**Cloudflare Tunnel returns `502 Bad Gateway`.** The connector can't reach the
+container's address. If dnsync runs in a container, attach it to one of the
+tunnelled container's networks. See
+[Cloudflare Tunnel](configuration.md#cloudflare-tunnel).
+
 ## dnsync stops with a state file error
 
 dnsync stops if it can't read or write its state file while running, for

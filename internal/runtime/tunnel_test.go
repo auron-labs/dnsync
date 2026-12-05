@@ -18,7 +18,7 @@ func TestMergeTunnelRoutesAppliesGraceAndCancelsOnReturn(t *testing.T) {
 
 	now := time.Date(2026, 8, 1, 5, 0, 0, 0, time.UTC)
 	source := contracts.SourceObjectRef{Provider: contracts.ProviderRef{Type: "docker", Name: "local"}, ID: "ctr-1"}
-	managed := &state.ManagedTunnel{Routes: []state.ManagedTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.2:8080", Source: source, NetworkIDs: []string{"network-a"}}}}
+	managed := &state.ManagedTunnel{Routes: []state.ManagedTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.2:8080", Source: source}}}
 
 	pending, expiring := mergeTunnelRoutes(managed, nil, now, 10*time.Minute)
 	if expiring || len(pending) != 1 || pending[0].RemoveAfter == nil {
@@ -31,11 +31,11 @@ func TestMergeTunnelRoutesAppliesGraceAndCancelsOnReturn(t *testing.T) {
 		t.Fatalf("expected grace-pending route to remain active, got %+v", got)
 	}
 
-	reappeared, expiring := mergeTunnelRoutes(&state.ManagedTunnel{Routes: pending}, []contracts.DesiredTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.3:8080", Source: source, NetworkIDs: []string{"network-b"}}}, now.Add(time.Minute), 10*time.Minute)
+	reappeared, expiring := mergeTunnelRoutes(&state.ManagedTunnel{Routes: pending}, []contracts.DesiredTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.3:8080", Source: source}}, now.Add(time.Minute), 10*time.Minute)
 	if expiring || len(reappeared) != 1 || reappeared[0].RemoveAfter != nil {
 		t.Fatalf("expected reappearance to cancel grace, got routes=%+v expiring=%v", reappeared, expiring)
 	}
-	if reappeared[0].Service != "http://10.0.0.3:8080" || reappeared[0].NetworkIDs[0] != "network-b" {
+	if reappeared[0].Service != "http://10.0.0.3:8080" {
 		t.Fatalf("expected immediate route update, got %+v", reappeared[0])
 	}
 
@@ -82,27 +82,32 @@ func TestValidateTunnelRouteHostnamesRejectsConflicts(t *testing.T) {
 	}
 }
 
-func TestPrepareTunnelRevalidatesManagedTunnelAndReplacesConnectorOnIdentityDrift(t *testing.T) {
+func TestPrepareTunnelRevalidatesManagedTunnelAndRunsConnectorForRecreatedTunnel(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 1, 6, 0, 0, 0, time.UTC)
 	output := &tunnelLifecycleOutput{ref: contracts.ProviderRef{Type: "cloudflare", Name: "primary"}, ensured: contracts.TunnelInfo{ID: "new-tunnel", Name: "main"}}
-	source := &tunnelLifecycleSource{ref: contracts.ProviderRef{Type: "docker", Name: "local"}, sidecarID: "new-sidecar"}
-	app := newTunnelLifecycleApp(t, output, source)
+	source := &tunnelLifecycleSource{ref: contracts.ProviderRef{Type: "docker", Name: "local"}}
+	connector := &fakeConnector{}
+	app := newTunnelLifecycleApp(t, output, source, connector)
 	owned := state.EmptySnapshot()
-	owned.ManagedTunnels = []state.ManagedTunnel{{Output: output.ref, Source: source.ref, AccountID: "account", Name: "main", TunnelID: "old-tunnel", SidecarID: "old-sidecar", Image: "cloudflared:test", Routes: []state.ManagedTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.2:8080", Source: contracts.SourceObjectRef{Provider: source.ref, ID: "workload"}, NetworkIDs: []string{"net"}}}}}
-	routes := []contracts.DesiredTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.2:8080", Source: contracts.SourceObjectRef{Provider: source.ref, ID: "workload"}, NetworkIDs: []string{"net"}}}
-	next, _, err := app.prepareTunnel(context.Background(), owned, routes, now)
+	owned.ManagedTunnels = []state.ManagedTunnel{{Output: output.ref, Source: source.ref, AccountID: "account", Name: "main", TunnelID: "old-tunnel", LegacySidecarID: "old-sidecar", Routes: []state.ManagedTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.2:8080", Source: contracts.SourceObjectRef{Provider: source.ref, ID: "workload"}}}}}
+	routes := []contracts.DesiredTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.2:8080", Source: contracts.SourceObjectRef{Provider: source.ref, ID: "workload"}}}
+	_, _, err := app.prepareTunnel(context.Background(), owned, routes, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := output.managedIDs; !reflectStrings(got, []string{"old-tunnel"}) {
 		t.Fatalf("EnsureTunnel did not use state-owned ID: %v", got)
 	}
-	if !reflectStrings(source.deleted, []string{"old-sidecar"}) || !reflectStrings(source.ensuredTunnelIDs, []string{"new-tunnel"}) {
-		t.Fatalf("connector replacement was unsafe: deletes=%v ensured=%v", source.deleted, source.ensuredTunnelIDs)
+	if !reflectStrings(connector.tokens, []string{"token-new-tunnel"}) {
+		t.Fatalf("connector did not run with the recreated tunnel's token: %v", connector.tokens)
 	}
-	if next.ManagedTunnels[0].TunnelID != "new-tunnel" || next.ManagedTunnels[0].SidecarID != "new-sidecar" {
-		t.Fatalf("recreated tunnel state not persisted: %+v", next.ManagedTunnels[0])
+	persisted, err := app.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.ManagedTunnels[0].TunnelID != "new-tunnel" || persisted.ManagedTunnels[0].LegacySidecarID != "" {
+		t.Fatalf("recreated tunnel state not persisted: %+v", persisted.ManagedTunnels[0])
 	}
 }
 
@@ -111,25 +116,26 @@ func TestTunnelFinalTeardownRetriesWithoutRecreatingConnector(t *testing.T) {
 	now := time.Date(2026, 8, 1, 7, 0, 0, 0, time.UTC)
 	output := &tunnelLifecycleOutput{ref: contracts.ProviderRef{Type: "cloudflare", Name: "primary"}, deleteErr: errors.New("temporary delete failure")}
 	source := &tunnelLifecycleSource{ref: contracts.ProviderRef{Type: "docker", Name: "local"}}
-	app := newTunnelLifecycleApp(t, output, source)
+	connector := &fakeConnector{}
+	app := newTunnelLifecycleApp(t, output, source, connector)
 	deadline := now
-	managed := &state.ManagedTunnel{Output: output.ref, Source: source.ref, AccountID: "account", Name: "main", TunnelID: "tunnel", SidecarID: "sidecar", Image: "cloudflared:test", RemoveAfter: &deadline, Routes: []state.ManagedTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.2:8080", RemoveAfter: &deadline}}}
+	managed := &state.ManagedTunnel{Output: output.ref, Source: source.ref, AccountID: "account", Name: "main", TunnelID: "tunnel", RemoveAfter: &deadline, Routes: []state.ManagedTunnelRoute{{Hostname: "app.example.test", Service: "http://10.0.0.2:8080", RemoveAfter: &deadline}}}
 	owned := state.EmptySnapshot()
 	owned.ManagedTunnels = []state.ManagedTunnel{*managed}
-	phase := &tunnelPhase{binding: tunnelBinding{output: output, tunnelOutput: output, source: source, sidecars: source, config: config.TunnelConfig{AccountID: "account", Name: "main", Source: "local"}}, managed: managed, routes: managed.Routes, expiring: true}
+	phase := &tunnelPhase{binding: tunnelBinding{output: output, tunnelOutput: output, source: source, config: config.TunnelConfig{AccountID: "account", Name: "main", Source: "local"}}, managed: managed, routes: managed.Routes, expiring: true}
 	next, err := app.finishTunnel(context.Background(), owned, phase, now)
 	if err == nil {
 		t.Fatal("expected delete failure")
 	}
-	if len(next.ManagedTunnels) != 1 || next.ManagedTunnels[0].SidecarID != "" || len(source.deleted) != 1 {
-		t.Fatalf("partial teardown state was not persisted: %+v deletes=%v", next.ManagedTunnels, source.deleted)
+	if len(next.ManagedTunnels) != 1 || connector.stops != 1 {
+		t.Fatalf("partial teardown state was not persisted: %+v stops=%d", next.ManagedTunnels, connector.stops)
 	}
 	_, retry, err := app.prepareTunnel(context.Background(), next, nil, now.Add(time.Second))
 	if err != nil || retry == nil || !retry.expiring {
 		t.Fatalf("teardown did not remain resumable: phase=%+v err=%v", retry, err)
 	}
-	if len(source.ensuredTunnelIDs) != 0 || len(output.managedIDs) != 0 {
-		t.Fatalf("retry recreated active resources: connector=%v tunnel=%v", source.ensuredTunnelIDs, output.managedIDs)
+	if len(connector.tokens) != 0 || len(output.managedIDs) != 0 {
+		t.Fatalf("retry recreated active resources: connector=%v tunnel=%v", connector.tokens, output.managedIDs)
 	}
 	output.deleteErr = nil
 	next, err = app.finishTunnel(context.Background(), next, retry, now.Add(time.Second))
@@ -146,13 +152,13 @@ func TestTunnelFinalTeardownRecoversAfterRemoteDeleteSucceededBeforeStateSave(t 
 		configureErr: errors.New("remote tunnel no longer exists"),
 	}
 	source := &tunnelLifecycleSource{ref: contracts.ProviderRef{Type: "docker", Name: "local"}}
-	app := newTunnelLifecycleApp(t, output, source)
+	app := newTunnelLifecycleApp(t, output, source, &fakeConnector{})
 	deadline := now.Add(-time.Second)
-	managed := &state.ManagedTunnel{Output: output.ref, Source: source.ref, AccountID: "account", Name: "main", TunnelID: "already-removed", Image: "cloudflared:test", RemoveAfter: &deadline}
+	managed := &state.ManagedTunnel{Output: output.ref, Source: source.ref, AccountID: "account", Name: "main", TunnelID: "already-removed", RemoveAfter: &deadline}
 	owned := state.EmptySnapshot()
 	owned.ManagedTunnels = []state.ManagedTunnel{*managed}
 	phase := &tunnelPhase{
-		binding:  tunnelBinding{output: output, tunnelOutput: output, source: source, sidecars: source, config: config.TunnelConfig{AccountID: "account", Name: "main", Source: "local"}},
+		binding:  tunnelBinding{output: output, tunnelOutput: output, source: source, config: config.TunnelConfig{AccountID: "account", Name: "main", Source: "local"}},
 		managed:  managed,
 		expiring: true,
 	}
@@ -169,15 +175,23 @@ func TestTunnelFinalTeardownRecoversAfterRemoteDeleteSucceededBeforeStateSave(t 
 	}
 }
 
-func newTunnelLifecycleApp(t *testing.T, output *tunnelLifecycleOutput, source *tunnelLifecycleSource) *App {
+func newTunnelLifecycleApp(t *testing.T, output *tunnelLifecycleOutput, source *tunnelLifecycleSource, connector *fakeConnector) *App {
 	t.Helper()
 	store, err := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{cfg: config.Config{Outputs: []config.OutputConfig{{Type: "cloudflare", Name: "primary", Tunnel: &config.TunnelConfig{AccountID: "account", Name: "main", Source: "local", ConnectorImage: "cloudflared:test"}}}}, store: store, outputs: []contracts.Output{output}, sources: []contracts.Source{source}, deps: Deps{RemovalGrace: 0, Logger: slog.New(slog.DiscardHandler)}}
+	app := &App{cfg: config.Config{Outputs: []config.OutputConfig{{Type: "cloudflare", Name: "primary", Tunnel: &config.TunnelConfig{AccountID: "account", Name: "main", Source: "local"}}}}, store: store, outputs: []contracts.Output{output}, sources: []contracts.Source{source}, connector: connector, deps: Deps{RemovalGrace: 0, Logger: slog.New(slog.DiscardHandler)}}
 	return app
 }
+
+type fakeConnector struct {
+	tokens []string
+	stops  int
+}
+
+func (c *fakeConnector) Run(token string) { c.tokens = append(c.tokens, token) }
+func (c *fakeConnector) Stop()            { c.stops++ }
 
 type tunnelTestOutput struct{ ref contracts.ProviderRef }
 
@@ -223,8 +237,8 @@ func (o *tunnelLifecycleOutput) EnsureTunnel(_ context.Context, _, _ string, man
 	return o.ensured, nil
 }
 
-func (*tunnelLifecycleOutput) TunnelToken(context.Context, string, string) (string, error) {
-	return "secret", nil
+func (*tunnelLifecycleOutput) TunnelToken(_ context.Context, _, tunnelID string) (string, error) {
+	return "token-" + tunnelID, nil
 }
 
 func (o *tunnelLifecycleOutput) ConfigureTunnel(context.Context, string, string, []contracts.DesiredTunnelRoute) error {
@@ -238,25 +252,12 @@ func (o *tunnelLifecycleOutput) DeleteTunnel(context.Context, string, string) er
 }
 
 type tunnelLifecycleSource struct {
-	ref              contracts.ProviderRef
-	sidecarID        string
-	ensuredTunnelIDs []string
-	deleted          []string
+	ref contracts.ProviderRef
 }
 
 func (s *tunnelLifecycleSource) Provider() contracts.ProviderRef { return s.ref }
 func (*tunnelLifecycleSource) ListDesired(context.Context) (contracts.DesiredSnapshot, error) {
 	return contracts.DesiredSnapshot{}, nil
-}
-
-func (s *tunnelLifecycleSource) EnsureTunnelSidecar(_ context.Context, spec contracts.TunnelSidecarSpec) (string, error) {
-	s.ensuredTunnelIDs = append(s.ensuredTunnelIDs, spec.TunnelID)
-	return s.sidecarID, nil
-}
-
-func (s *tunnelLifecycleSource) DeleteTunnelSidecar(_ context.Context, id string, _ contracts.TunnelSidecarSpec) error {
-	s.deleted = append(s.deleted, id)
-	return nil
 }
 
 func reflectStrings(got, want []string) bool {

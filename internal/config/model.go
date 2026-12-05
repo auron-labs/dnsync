@@ -1,28 +1,26 @@
 package config
 
-import "strings"
-
 type Config struct {
-	Sources []SourceConfig `toml:"sources"`
-	Outputs []OutputConfig `toml:"outputs"`
-	State   StateConfig    `toml:"state"`
-	Logging LoggingConfig  `toml:"logging"`
+	Sources []SourceConfig `toml:"sources" jsonschema:"required,minItems=1"`
+	Outputs []OutputConfig `toml:"outputs" jsonschema:"required,minItems=1"`
+	State   StateConfig    `toml:"state" jsonschema:"required"`
+	Logging LoggingConfig  `toml:"logging" jsonschema:"required"`
 	Runtime RuntimeConfig  `toml:"runtime"`
-	Retry   RetryConfig    `toml:"retry"`
+	Retry   RetryConfig    `toml:"retry" jsonschema:"required"`
 }
 
 type SourceConfig struct {
-	Type                   string   `toml:"type"`
-	Name                   string   `toml:"name"`
-	Endpoint               string   `toml:"endpoint"`
+	Type                   string   `toml:"type" jsonschema:"required,enum=docker"`
+	Name                   string   `toml:"name" jsonschema:"required"`
+	Endpoint               string   `toml:"endpoint" jsonschema:"required"`
 	HostIP                 string   `toml:"host_ip"`
 	BaseDomain             string   `toml:"base_domain"`
 	ExcludeComposeProjects []string `toml:"exclude_compose_projects"`
 }
 
 type OutputConfig struct {
-	Type        string        `toml:"type"`
-	Name        string        `toml:"name"`
+	Type        string        `toml:"type" jsonschema:"required,enum=adguard,enum=cloudflare,enum=pihole,enum=technitium,enum=telltaledns"`
+	Name        string        `toml:"name" jsonschema:"required"`
 	Enabled     *bool         `toml:"enabled"`
 	URL         string        `toml:"url"`
 	Username    string        `toml:"username"`
@@ -41,33 +39,23 @@ func (c OutputConfig) IsEnabled() bool {
 	return c.Enabled == nil || *c.Enabled
 }
 
-const DefaultCloudflaredImage = "cloudflare/cloudflared:2026.7.3"
-
 type TunnelConfig struct {
-	AccountID      string `toml:"account_id"`
-	Name           string `toml:"name"`
-	Source         string `toml:"source"`
-	ConnectorImage string `toml:"connector_image"`
+	AccountID string `toml:"account_id" jsonschema:"required"`
+	Name      string `toml:"name" jsonschema:"required"`
+	Source    string `toml:"source" jsonschema:"required"`
 }
 
 func (c *TunnelConfig) IsEnabled() bool {
 	return c != nil
 }
 
-func (c *TunnelConfig) CloudflaredImage() string {
-	if c == nil || strings.TrimSpace(c.ConnectorImage) == "" {
-		return DefaultCloudflaredImage
-	}
-	return strings.TrimSpace(c.ConnectorImage)
-}
-
 type StateConfig struct {
-	Path string `toml:"path"`
+	Path string `toml:"path" jsonschema:"required"`
 }
 
 type LoggingConfig struct {
-	Level      string `toml:"level"`
-	Format     string `toml:"format"`
+	Level      string `toml:"level" jsonschema:"required,enum=trace,enum=debug,enum=info,enum=warn,enum=error"`
+	Format     string `toml:"format" jsonschema:"required,enum=json,enum=text"`
 	MaxSizeMB  int    `toml:"max_size_mb"`
 	MaxBackups int    `toml:"max_backups"`
 }
@@ -78,7 +66,7 @@ type RuntimeConfig struct {
 }
 
 type RetryConfig struct {
-	InitialInterval string `toml:"initial_interval"`
-	MaxInterval     string `toml:"max_interval"`
-	MaxElapsedTime  string `toml:"max_elapsed_time"`
+	InitialInterval string `toml:"initial_interval" jsonschema:"required"`
+	MaxInterval     string `toml:"max_interval" jsonschema:"required"`
+	MaxElapsedTime  string `toml:"max_elapsed_time" jsonschema:"required"`
 }

@@ -1,3 +1,5 @@
+#:schema https://raw.githubusercontent.com/auron-labs/dnsync/main/config.schema.json
+
 [[sources]]
 type = "docker"
 name = "local-docker"
@@ -55,7 +57,6 @@ password_ref = "ENV:ADGUARD_PASSWORD"
 # account_id = "..."
 # name = "dnsync"
 # source = "local-docker"
-# connector_image = "cloudflare/cloudflared:2026.7.3"
 
 [state]
 # Where dnsync records which DNS records it owns. docker-compose.yaml mounts

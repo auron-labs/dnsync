@@ -13,6 +13,7 @@ import (
 	"github.com/getsentry/sentry-go"
 
 	"github.com/auron-labs/dnsync/internal/config"
+	"github.com/auron-labs/dnsync/internal/connector"
 	"github.com/auron-labs/dnsync/internal/runtime"
 )
 
@@ -30,6 +31,9 @@ var version string
 const sentryFlushTimeout = 2 * time.Second
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == connector.Subcommand {
+		os.Exit(runCloudflared(os.Args[1:]))
+	}
 	os.Exit(runMain())
 }
 

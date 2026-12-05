@@ -35,6 +35,11 @@ A config file has these sections:
 dnsync rejects keys it doesn't recognise. A misspelled setting stops startup
 instead of being silently ignored.
 
+For completion and checks in your editor, use
+[`config.schema.json`](../config.schema.json). Editors with TOML schema
+support, such as Tombi or Even Better TOML, read it from a first line like the
+one in [`config.example.toml`](../config.example.toml).
+
 ### Secrets
 
 Keep passwords and tokens out of the file with a reference to an environment
@@ -138,8 +143,8 @@ the `dnsync.only` and `dnsync.except` labels to choose between them.
 #### Cloudflare Tunnel
 
 Add an `[outputs.tunnel]` block to one Cloudflare output to publish containers
-through a Cloudflare Tunnel. dnsync creates the tunnel, runs a `cloudflared`
-connector container, and routes each opted-in container through it.
+through a Cloudflare Tunnel. dnsync creates the tunnel, runs the `cloudflared`
+connector itself, and routes each opted-in container through it.
 
 ```toml
 [[outputs]]
@@ -158,16 +163,42 @@ source = "local-docker"
 | --- | --- | --- |
 | `account_id` | yes | The Cloudflare account that owns the tunnel. |
 | `name` | yes | The tunnel's name in Cloudflare. |
-| `source` | yes | The `name` of the Docker source whose containers use the tunnel. The connector runs on that Docker host. |
-| `connector_image` | no | The `cloudflared` image to run. Defaults to `cloudflare/cloudflared:2026.7.3`. |
+| `source` | yes | The `name` of the Docker source whose containers use the tunnel. |
 
 Only one enabled output can have a tunnel. The API token also needs Account
-Cloudflare Tunnel edit permission. dnsync's Docker access must allow creating
-containers, pulling images, and connecting networks.
+Cloudflare Tunnel edit permission.
 
-dnsync only manages a tunnel and connector it created. If a tunnel or
-container with the same name already exists, dnsync reports a conflict instead
-of taking it over.
+The connector sends tunnel traffic straight to each container's address on its
+Docker network, so dnsync must be able to reach that network:
+
+- **dnsync installed on a Linux Docker host:** it reaches every Docker
+  network.
+- **dnsync in a container:** attach dnsync to at least one network of each
+  tunnelled container. If a container is on several networks, dnsync uses one
+  it's also on.
+- **Docker on another machine, or Docker Desktop on macOS:** container
+  addresses aren't reachable from dnsync, so the tunnel can't reach them.
+
+For example, if your tunnelled containers share an external network called
+`proxy`, add this to dnsync's Compose service:
+
+```yaml
+services:
+  dnsync:
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true
+```
+
+dnsync only manages a tunnel it created. If a tunnel with the same name
+already exists, dnsync reports a conflict instead of taking it over.
+
+Earlier versions ran the connector as a separate `cloudflared` container. After
+upgrading, dnsync logs that container's ID once. Remove it with
+`docker rm -f <id>`; until then it keeps serving the tunnel alongside dnsync.
 
 To route a container through the tunnel, add `dnsync.cloudflare.tunnel=true`
 to it. See [Container labels](#container-labels).

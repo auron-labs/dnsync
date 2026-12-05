@@ -131,10 +131,6 @@ endpoint = "tcp://docker-socket-proxy:2375"
 host_ip = "192.168.1.50"
 ```
 
-The [Cloudflare Tunnel](configuration.md#cloudflare-tunnel) needs more access,
-because dnsync runs the `cloudflared` container itself. Also allow `POST`,
-`IMAGES`, and `NETWORKS`.
-
 ## Build from source
 
 You need Git and [mise](https://mise.jdx.dev/), which installs the right Go

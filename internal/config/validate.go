@@ -221,9 +221,6 @@ func validateTunnelConfig(cfg Config, outputIndex int, tunnel TunnelConfig) erro
 	if matches != 1 {
 		return fmt.Errorf("outputs[%d].tunnel.source must identify exactly one docker source", outputIndex)
 	}
-	if strings.TrimSpace(tunnel.ConnectorImage) != "" && strings.ContainsAny(tunnel.ConnectorImage, "\r\n") {
-		return fmt.Errorf("outputs[%d].tunnel.connector_image must be a valid single-line image reference", outputIndex)
-	}
 	return nil
 }
 

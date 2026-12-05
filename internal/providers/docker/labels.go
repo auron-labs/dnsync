@@ -2,7 +2,9 @@ package docker
 
 import (
 	"net"
+	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,7 +14,7 @@ import (
 )
 
 func deriveDesiredRecords(provider contracts.ProviderRef, defaultTarget, baseDomain string, container containertypes.Summary) []contracts.DesiredRecord {
-	records, _, _ := deriveDesiredSnapshotDetailed(provider, defaultTarget, baseDomain, container)
+	records, _, _ := deriveDesiredSnapshotDetailed(provider, defaultTarget, baseDomain, container, nil)
 	return records
 }
 
@@ -24,11 +26,12 @@ type derivationDiagnostic struct {
 }
 
 func deriveDesiredRecordsDetailed(provider contracts.ProviderRef, defaultTarget, baseDomain string, container containertypes.Summary) ([]contracts.DesiredRecord, []derivationDiagnostic) {
-	records, _, diagnostics := deriveDesiredSnapshotDetailed(provider, defaultTarget, baseDomain, container)
+	records, _, diagnostics := deriveDesiredSnapshotDetailed(provider, defaultTarget, baseDomain, container, nil)
 	return records, diagnostics
 }
 
-func deriveDesiredSnapshotDetailed(provider contracts.ProviderRef, defaultTarget, baseDomain string, container containertypes.Summary) ([]contracts.DesiredRecord, []contracts.DesiredTunnelRoute, []derivationDiagnostic) {
+// local lists the networks dnsync itself is on; see localNetworks.
+func deriveDesiredSnapshotDetailed(provider contracts.ProviderRef, defaultTarget, baseDomain string, container containertypes.Summary, local []netip.Prefix) ([]contracts.DesiredRecord, []contracts.DesiredTunnelRoute, []derivationDiagnostic) {
 	if isExcluded(container.Labels) {
 		return nil, nil, []derivationDiagnostic{{
 			reason: "proxy.exclude",
@@ -78,17 +81,16 @@ func deriveDesiredSnapshotDetailed(provider contracts.ProviderRef, defaultTarget
 		}
 
 		if tunnelEnabled {
-			service, networkIDs, reason := tunnelService(container, alias)
+			service, reason := tunnelService(container, alias, local)
 			if reason != "" {
 				diagnostics = append(diagnostics, derivationDiagnostic{alias: aliasName, hostname: hostname, reason: reason, hint: "set a numeric proxy port from 1 through 65535 and attach the container to a network with an IP endpoint"})
 			}
 			if service != "" {
 				routes = append(routes, contracts.DesiredTunnelRoute{
-					Hostname:   hostname,
-					Service:    service,
-					Source:     source,
-					NetworkIDs: networkIDs,
-					Output:     "cloudflare",
+					Hostname: hostname,
+					Service:  service,
+					Source:   source,
+					Output:   "cloudflare",
 				})
 			}
 		}
@@ -129,42 +131,72 @@ func deriveDesiredSnapshotDetailed(provider contracts.ProviderRef, defaultTarget
 	return records, routes, diagnostics
 }
 
-func tunnelService(container containertypes.Summary, alias aliasRef) (string, []string, string) {
+// tunnelService picks the address the connector uses for a container:
+// preferably one on a network dnsync is also on, then IPv4, then by network
+// name.
+func tunnelService(container containertypes.Summary, alias aliasRef, local []netip.Prefix) (string, string) {
 	port := portForAlias(container.Labels, alias.name, alias.position)
 	portNumber, err := strconv.Atoi(port)
 	if err != nil || portNumber < 1 || portNumber > 65535 {
-		return "", nil, "invalid tunnel port"
+		return "", "invalid tunnel port"
 	}
 	if container.NetworkSettings == nil {
-		return "", nil, "missing container network endpoint"
+		return "", "missing container network endpoint"
 	}
 
 	type endpoint struct {
-		name      string
-		address   string
-		networkID string
+		name    string
+		address netip.Addr
 	}
 	endpoints := make([]endpoint, 0, len(container.NetworkSettings.Networks))
 	for name, settings := range container.NetworkSettings.Networks {
-		if settings == nil || !settings.IPAddress.IsValid() || strings.TrimSpace(settings.NetworkID) == "" {
+		if settings == nil || !settings.IPAddress.IsValid() {
 			continue
 		}
-		endpoints = append(endpoints, endpoint{name: name, address: settings.IPAddress.String(), networkID: strings.TrimSpace(settings.NetworkID)})
+		endpoints = append(endpoints, endpoint{name: name, address: settings.IPAddress})
 	}
 	if len(endpoints) == 0 {
-		return "", nil, "missing container network endpoint"
+		return "", "missing container network endpoint"
+	}
+	reachable := func(address netip.Addr) bool {
+		return slices.ContainsFunc(local, func(prefix netip.Prefix) bool { return prefix.Contains(address) })
 	}
 	sort.Slice(endpoints, func(i, j int) bool {
-		leftIPv4 := endpoints[i].address != "" && !strings.Contains(endpoints[i].address, ":")
-		rightIPv4 := endpoints[j].address != "" && !strings.Contains(endpoints[j].address, ":")
-		if leftIPv4 != rightIPv4 {
-			return leftIPv4
+		left, right := endpoints[i], endpoints[j]
+		if leftLocal, rightLocal := reachable(left.address), reachable(right.address); leftLocal != rightLocal {
+			return leftLocal
 		}
-		return endpoints[i].name < endpoints[j].name
+		if left.address.Is4() != right.address.Is4() {
+			return left.address.Is4()
+		}
+		return left.name < right.name
 	})
 
-	service := "http://" + net.JoinHostPort(endpoints[0].address, strconv.Itoa(portNumber))
-	return service, []string{endpoints[0].networkID}, ""
+	return "http://" + net.JoinHostPort(endpoints[0].address.String(), strconv.Itoa(portNumber)), ""
+}
+
+// localNetworks lists the networks dnsync's own interfaces are on. The tunnel
+// connector runs inside dnsync, so it reaches containers directly only on
+// these. Without interface addresses, endpoints keep their usual order.
+func localNetworks() []netip.Prefix {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(addrs))
+	for _, addr := range addrs {
+		ipNet, ok := addr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip, ok := netip.AddrFromSlice(ipNet.IP)
+		if !ok {
+			continue
+		}
+		ones, _ := ipNet.Mask.Size()
+		prefixes = append(prefixes, netip.PrefixFrom(ip.Unmap(), ones).Masked())
+	}
+	return prefixes
 }
 
 func tunnelLabel(labels map[string]string) (enabled, invalid bool) {

@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Config",
+  "$defs": {
+    "Config": {
+      "properties": {
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceConfig"
+          },
+          "type": "array",
+          "minItems": 1
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/OutputConfig"
+          },
+          "type": "array",
+          "minItems": 1
+        },
+        "state": {
+          "$ref": "#/$defs/StateConfig"
+        },
+        "logging": {
+          "$ref": "#/$defs/LoggingConfig"
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeConfig"
+        },
+        "retry": {
+          "$ref": "#/$defs/RetryConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "sources",
+        "outputs",
+        "state",
+        "logging",
+        "retry"
+      ]
+    },
+    "LoggingConfig": {
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "json",
+            "text"
+          ]
+        },
+        "max_size_mb": {
+          "type": "integer"
+        },
+        "max_backups": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "level",
+        "format"
+      ]
+    },
+    "OutputConfig": {
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "adguard",
+            "cloudflare",
+            "pihole",
+            "technitium",
+            "telltaledns"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "url": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        },
+        "password_ref": {
+          "type": "string"
+        },
+        "zone_id": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "api_key": {
+          "type": "string"
+        },
+        "api_key_ref": {
+          "type": "string"
+        },
+        "api_token": {
+          "type": "string"
+        },
+        "api_token_ref": {
+          "type": "string"
+        },
+        "tunnel": {
+          "$ref": "#/$defs/TunnelConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type",
+        "name"
+      ]
+    },
+    "RetryConfig": {
+      "properties": {
+        "initial_interval": {
+          "type": "string"
+        },
+        "max_interval": {
+          "type": "string"
+        },
+        "max_elapsed_time": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "initial_interval",
+        "max_interval",
+        "max_elapsed_time"
+      ]
+    },
+    "RuntimeConfig": {
+      "properties": {
+        "operation_timeout": {
+          "type": "string"
+        },
+        "removal_grace_period": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SourceConfig": {
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "docker"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "host_ip": {
+          "type": "string"
+        },
+        "base_domain": {
+          "type": "string"
+        },
+        "exclude_compose_projects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type",
+        "name",
+        "endpoint"
+      ]
+    },
+    "StateConfig": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "path"
+      ]
+    },
+    "TunnelConfig": {
+      "properties": {
+        "account_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "account_id",
+        "name",
+        "source"
+      ]
+    }
+  },
+  "title": "dnsync configuration"
+}

@@ -24,8 +24,9 @@ docker build -t dnsync .
 
 | Path | Responsibility |
 | --- | --- |
-| `cmd/dnsync` | CLI entrypoint and signal handling. |
+| `cmd/dnsync` | CLI entrypoint, signal handling, and the hidden `cloudflared` command the connector runs. |
 | `internal/config` | TOML model, validation, and `ENV:` secret resolution. |
+| `internal/connector` | Runs `cloudflared` as a child process for the Cloudflare Tunnel. |
 | `internal/contracts` | Source and output provider interfaces. |
 | `internal/runtime` | Provider wiring, reconciliation, retries, and watch handling. |
 | `internal/providers/docker` | Docker snapshot and event source. |

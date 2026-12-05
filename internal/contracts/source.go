@@ -27,11 +27,10 @@ type DesiredRecord struct {
 }
 
 type DesiredTunnelRoute struct {
-	Hostname   string
-	Service    string
-	Source     SourceObjectRef
-	NetworkIDs []string
-	Output     string
+	Hostname string
+	Service  string
+	Source   SourceObjectRef
+	Output   string
 }
 
 type DesiredSnapshot struct {
@@ -63,20 +62,6 @@ type SourceWatch struct {
 type Source interface {
 	Provider() ProviderRef
 	ListDesired(context.Context) (DesiredSnapshot, error)
-}
-
-type TunnelSidecarSpec struct {
-	Output     ProviderRef
-	TunnelID   string
-	Name       string
-	Image      string
-	Token      string
-	NetworkIDs []string
-}
-
-type TunnelSidecarSource interface {
-	EnsureTunnelSidecar(context.Context, TunnelSidecarSpec) (string, error)
-	DeleteTunnelSidecar(context.Context, string, TunnelSidecarSpec) error
 }
 
 type WatchableSource interface {

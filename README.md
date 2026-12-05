@@ -11,8 +11,8 @@ are left alone.
 
 dnsync reads the same `proxy.*` labels as [GoDoxy](https://github.com/yusing/godoxy),
 so containers already labelled for GoDoxy get DNS records with no extra work.
-It can also publish containers through a Cloudflare Tunnel and run the
-`cloudflared` connector for you.
+It can also publish containers through a Cloudflare Tunnel, with the
+`cloudflared` connector built in.
 
 ## Supported DNS servers
 
