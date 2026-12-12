@@ -190,6 +190,18 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "include_compose_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "exclude_compose_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,

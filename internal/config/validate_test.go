@@ -152,6 +152,20 @@ func TestValidateRuntimeAndCredentialFields(t *testing.T) {
 			wantErr: "sources[0].exclude_compose_projects[1] must not be empty",
 		},
 		{
+			name: "relative include compose file path",
+			mutate: func(cfg *Config) {
+				cfg.Sources[0].IncludeComposeFiles = []string{"/opt/git", "stacks"}
+			},
+			wantErr: "sources[0].include_compose_files[1] must be an absolute path",
+		},
+		{
+			name: "empty exclude compose file path",
+			mutate: func(cfg *Config) {
+				cfg.Sources[0].ExcludeComposeFiles = []string{" "}
+			},
+			wantErr: "sources[0].exclude_compose_files[0] must be an absolute path",
+		},
+		{
 			name: "enabled telltaledns output requires url",
 			mutate: func(cfg *Config) {
 				cfg.Outputs = append(cfg.Outputs, OutputConfig{Type: "telltaledns", Name: "primary-telltale", APIKey: "tt_id_secret"})

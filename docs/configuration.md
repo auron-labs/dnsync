@@ -66,6 +66,12 @@ Each `[[sources]]` block is a Docker host to watch.
 | `host_ip` | no | The IP address records point to, unless a container label overrides it. |
 | `base_domain` | no | Domain added to container names. With `home.arpa`, the name `whoami` becomes `whoami.home.arpa`. Names that already contain a dot are used as they are. |
 | `exclude_compose_projects` | no | Compose project names to ignore, such as `["test-stack"]`. Matching ignores case. |
+| `include_compose_files` | no | Absolute paths. Only containers started from a Compose file under one of these paths are used, at any depth. Containers that don't come from Compose are ignored once this is set. |
+| `exclude_compose_files` | no | Absolute paths. Containers started from a Compose file under one of these paths are ignored. This wins over `include_compose_files`. |
+
+Paths match whole directory names: `/opt/git` covers `/opt/git/app/compose.yaml`
+but not `/opt/github/compose.yaml`. A project built from several Compose files
+matches if any of them does.
 
 ### Which address records point to
 

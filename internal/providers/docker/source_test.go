@@ -17,6 +17,15 @@ import (
 	mobyclient "github.com/moby/moby/client"
 )
 
+func composeContainer(id, name, configFiles string) containertypes.Summary {
+	alias := strings.TrimPrefix(name, "/")
+	return containerSummary(id, name, map[string]string{
+		"com.docker.compose.project.config_files": configFiles,
+		"proxy.aliases":            alias,
+		"proxy." + alias + ".port": "80",
+	}, "running", "172.18.0.20")
+}
+
 func TestListDesired(t *testing.T) {
 	t.Parallel()
 
@@ -27,6 +36,8 @@ func TestListDesired(t *testing.T) {
 		defaultHost             string
 		baseDomain              string
 		excludedComposeProjects []string
+		includeComposeFiles     []string
+		excludeComposeFiles     []string
 		containers              []containertypes.Summary
 		want                    []contracts.DesiredRecord
 	}{
@@ -66,6 +77,40 @@ func TestListDesired(t *testing.T) {
 			},
 			want: []contracts.DesiredRecord{
 				{Hostname: "api", Answer: "192.168.1.50", Source: contracts.SourceObjectRef{Provider: providerRef, ID: "ctr-prod", DisplayName: "api"}},
+			},
+		},
+		{
+			name:                "limits containers to included Compose file paths with exclude taking priority",
+			endpoint:            "unix:///var/run/docker.sock",
+			defaultHost:         "192.168.1.50",
+			includeComposeFiles: []string{"/opt/git", "/home/aaron/Code/app/"},
+			excludeComposeFiles: []string{"/opt/git/old"},
+			containers: []containertypes.Summary{
+				composeContainer("ctr-nested", "/nested", "/opt/git/deep/er/compose.yaml"),
+				composeContainer("ctr-second-file", "/override", "/srv/base.yaml,/home/aaron/Code/app/compose.yaml"),
+				composeContainer("ctr-excluded", "/old", "/opt/git/old/stack/compose.yaml"),
+				composeContainer("ctr-sibling", "/sibling", "/opt/github/compose.yaml"),
+				composeContainer("ctr-elsewhere", "/elsewhere", "/srv/compose.yaml"),
+				containerSummary("ctr-plain", "/plain", map[string]string{"proxy.aliases": "plain", "proxy.plain.port": "80"}, "running", "172.18.0.30"),
+			},
+			want: []contracts.DesiredRecord{
+				{Hostname: "nested", Answer: "192.168.1.50", Source: contracts.SourceObjectRef{Provider: providerRef, ID: "ctr-nested", DisplayName: "nested"}},
+				{Hostname: "override", Answer: "192.168.1.50", Source: contracts.SourceObjectRef{Provider: providerRef, ID: "ctr-second-file", DisplayName: "override"}},
+			},
+		},
+		{
+			name:                "excludes Compose file paths without an include list",
+			endpoint:            "unix:///var/run/docker.sock",
+			defaultHost:         "192.168.1.50",
+			excludeComposeFiles: []string{"/opt/git/old"},
+			containers: []containertypes.Summary{
+				composeContainer("ctr-excluded", "/old", "/opt/git/old/compose.yaml"),
+				composeContainer("ctr-kept", "/kept", "/opt/git/new/compose.yaml"),
+				containerSummary("ctr-plain", "/plain", map[string]string{"proxy.aliases": "plain", "proxy.plain.port": "80"}, "running", "172.18.0.30"),
+			},
+			want: []contracts.DesiredRecord{
+				{Hostname: "kept", Answer: "192.168.1.50", Source: contracts.SourceObjectRef{Provider: providerRef, ID: "ctr-kept", DisplayName: "kept"}},
+				{Hostname: "plain", Answer: "192.168.1.50", Source: contracts.SourceObjectRef{Provider: providerRef, ID: "ctr-plain", DisplayName: "plain"}},
 			},
 		},
 		{
@@ -112,6 +157,8 @@ func TestListDesired(t *testing.T) {
 				defaultHost:             tt.defaultHost,
 				baseDomain:              tt.baseDomain,
 				excludedComposeProjects: composeProjectSet(tt.excludedComposeProjects),
+				includeComposeFiles:     cleanComposePaths(tt.includeComposeFiles),
+				excludeComposeFiles:     cleanComposePaths(tt.excludeComposeFiles),
 				client: &fakeDockerClient{
 					host:       tt.endpoint,
 					containers: tt.containers,

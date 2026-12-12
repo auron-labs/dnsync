@@ -8,6 +8,10 @@ endpoint = "unix:///var/run/docker.sock"
 # Ignore containers from these Compose projects. dnsync-live-test is this
 # repository's test stack.
 exclude_compose_projects = ["dnsync-live-test"]
+# Optional: only read containers whose Compose files are under these paths,
+# and skip any under the excluded ones. Exclusion wins.
+# include_compose_files = ["/opt/git"]
+# exclude_compose_files = ["/opt/git/old"]
 # Domain added to container names: "foo" becomes "foo.bar.bz".
 base_domain = "bar.bz"
 # The address records point to, usually this Docker host's LAN address.

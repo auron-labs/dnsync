@@ -23,7 +23,8 @@ If no such line appears, check these:
 - **`dnsync.only` or `dnsync.except` rules out the output.** The record only
   goes to outputs those labels allow.
 - **The container belongs to an excluded Compose project.** Check
-  `exclude_compose_projects` in your source.
+  `exclude_compose_projects`, `include_compose_files` and
+  `exclude_compose_files` in your source.
 - **The DNS server has two identical records for the name.** dnsync logs
   `skipping duplicate visible records` and won't pick one. Delete the
   duplicate.

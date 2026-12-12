@@ -16,6 +16,8 @@ type SourceConfig struct {
 	HostIP                 string   `toml:"host_ip"`
 	BaseDomain             string   `toml:"base_domain"`
 	ExcludeComposeProjects []string `toml:"exclude_compose_projects"`
+	IncludeComposeFiles    []string `toml:"include_compose_files"`
+	ExcludeComposeFiles    []string `toml:"exclude_compose_files"`
 }
 
 type OutputConfig struct {

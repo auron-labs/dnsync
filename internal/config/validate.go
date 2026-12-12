@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"path"
 	"strings"
 	"time"
 )
@@ -49,6 +50,20 @@ func Validate(cfg Config) error {
 		for j, project := range source.ExcludeComposeProjects {
 			if strings.TrimSpace(project) == "" {
 				return fmt.Errorf("sources[%d].exclude_compose_projects[%d] must not be empty", i, j)
+			}
+		}
+
+		for _, field := range []struct {
+			name  string
+			paths []string
+		}{
+			{"include_compose_files", source.IncludeComposeFiles},
+			{"exclude_compose_files", source.ExcludeComposeFiles},
+		} {
+			for j, p := range field.paths {
+				if !path.IsAbs(strings.TrimSpace(p)) {
+					return fmt.Errorf("sources[%d].%s[%d] must be an absolute path", i, field.name, j)
+				}
 			}
 		}
 	}

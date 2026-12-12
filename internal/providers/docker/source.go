@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/auron-labs/dnsync/internal/config"
@@ -28,6 +30,8 @@ type Provider struct {
 	defaultHost             string
 	baseDomain              string
 	excludedComposeProjects map[string]struct{}
+	includeComposeFiles     []string
+	excludeComposeFiles     []string
 	client                  apiClient
 	logger                  *slog.Logger
 }
@@ -47,6 +51,8 @@ func New(cfg config.SourceConfig, logger *slog.Logger) (*Provider, error) {
 		defaultHost:             defaultAnswerTarget(cfg),
 		baseDomain:              normalizeName(cfg.BaseDomain),
 		excludedComposeProjects: composeProjectSet(cfg.ExcludeComposeProjects),
+		includeComposeFiles:     cleanComposePaths(cfg.IncludeComposeFiles),
+		excludeComposeFiles:     cleanComposePaths(cfg.ExcludeComposeFiles),
 		client:                  cli,
 		logger:                  logger,
 	}, nil
@@ -99,6 +105,16 @@ func (p *Provider) ListDesired(ctx context.Context) (contracts.DesiredSnapshot, 
 				"container_id", strings.TrimSpace(container.ID),
 				"display_name", containerDisplayName(container),
 				"compose_project", strings.TrimSpace(container.Labels[composeProjectLabel]),
+			)
+			continue
+		}
+		if reason := p.composeFileSkipReason(container); reason != "" {
+			logDockerTrace(ctx, p.logger, "skipped container by Docker Compose file path",
+				"provider", providerKey(p.ref),
+				"container_id", strings.TrimSpace(container.ID),
+				"display_name", containerDisplayName(container),
+				"reason", reason,
+				"compose_files", container.Labels[composeConfigFilesLabel],
 			)
 			continue
 		}
@@ -164,6 +180,52 @@ func (p *Provider) isExcludedComposeProject(container containertypes.Summary) bo
 
 	_, excluded := p.excludedComposeProjects[project]
 	return excluded
+}
+
+const composeConfigFilesLabel = "com.docker.compose.project.config_files"
+
+func cleanComposePaths(paths []string) []string {
+	result := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); p != "" {
+			result = append(result, path.Clean(p))
+		}
+	}
+	return result
+}
+
+// composeFileSkipReason reports why the container's Compose files rule it
+// out, or "" when it is eligible. A prefix matches whole path segments, so
+// /opt/git covers /opt/git/app/compose.yaml but not /opt/github/compose.yaml.
+// Exclusion wins over inclusion. Containers outside Compose have no files and
+// never match an include prefix.
+func (p *Provider) composeFileSkipReason(container containertypes.Summary) string {
+	if len(p.includeComposeFiles) == 0 && len(p.excludeComposeFiles) == 0 {
+		return ""
+	}
+
+	var files []string
+	for _, f := range strings.Split(container.Labels[composeConfigFilesLabel], ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			files = append(files, path.Clean(f))
+		}
+	}
+
+	matches := func(prefixes []string) bool {
+		return slices.ContainsFunc(files, func(file string) bool {
+			return slices.ContainsFunc(prefixes, func(prefix string) bool {
+				return file == prefix || strings.HasPrefix(file, strings.TrimSuffix(prefix, "/")+"/")
+			})
+		})
+	}
+
+	if matches(p.excludeComposeFiles) {
+		return "exclude_compose_files"
+	}
+	if len(p.includeComposeFiles) > 0 && !matches(p.includeComposeFiles) {
+		return "not in include_compose_files"
+	}
+	return ""
 }
 
 const dockerTraceLevel slog.Level = slog.LevelDebug - 4
