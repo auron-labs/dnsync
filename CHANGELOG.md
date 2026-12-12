@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/auron-labs/dnsync/compare/v0.6.0...v0.7.0) (2026-12-12)
+
+
+### Features
+
+* **docker:** filter containers by compose file path ([fe8af94](https://github.com/auron-labs/dnsync/commit/fe8af94d08a111235c00c7825da8f87055e718e9))
+
 ## [0.6.0](https://github.com/auron-labs/dnsync/compare/v0.5.0...v0.6.0) (2026-12-05)
 
 
