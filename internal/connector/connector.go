@@ -83,6 +83,7 @@ func (c *Connector) stopLocked() {
 func (c *Connector) supervise(ctx context.Context, token string, done chan<- struct{}) {
 	defer close(done)
 	delays := backoff.NewExponentialBackOff()
+	failing := false
 	for {
 		started := time.Now()
 		err := c.runOnce(ctx, token)
@@ -91,9 +92,17 @@ func (c *Connector) supervise(ctx context.Context, token string, done chan<- str
 		}
 		if time.Since(started) >= healthyRunTime {
 			delays.Reset()
+			failing = false
 		}
 		delay := delays.NextBackOff()
-		c.logger.Warn("cloudflared exited; restarting", "error", err, "delay", delay)
+		// Only the first exit of a crash loop is an error, so it is reported to
+		// Sentry once.
+		level := slog.LevelError
+		if failing {
+			level = slog.LevelWarn
+		}
+		failing = true
+		c.logger.Log(ctx, level, "cloudflared exited; restarting", "error", err, "delay", delay)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():

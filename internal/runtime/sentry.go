@@ -38,12 +38,18 @@ func (h sentryHandler) Handle(_ context.Context, record slog.Record) error {
 		addSentryAttr(extra, prefix, attr)
 		return true
 	})
-	h.hub.CaptureEvent(&sentry.Event{
+	event := &sentry.Event{
 		Level:    sentry.LevelError,
 		Message:  record.Message,
 		Logger:   "dnsync",
 		Contexts: map[string]sentry.Context{"log": extra},
-	})
+	}
+	// An exception puts the cause in the issue title and keeps different errors
+	// under one log message in separate issues.
+	if cause, ok := extra["error"].(string); ok {
+		event.Exception = []sentry.Exception{{Type: record.Message, Value: cause}}
+	}
+	h.hub.CaptureEvent(event)
 	return nil
 }
 

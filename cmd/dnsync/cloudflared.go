@@ -7,6 +7,7 @@ import (
 
 	"github.com/cloudflare/cloudflared/cmd/cloudflared/cliutil"
 	"github.com/cloudflare/cloudflared/cmd/cloudflared/tunnel"
+	"github.com/cloudflare/cloudflared/cmd/cloudflared/updater"
 	"github.com/urfave/cli/v2"
 )
 
@@ -15,7 +16,10 @@ import (
 // client, signal handling, and package state out of the daemon.
 func runCloudflared(args []string) int {
 	version := cloudflaredVersion()
-	tunnel.Init(cliutil.GetBuildInfo("", version), make(chan struct{}))
+	buildInfo := cliutil.GetBuildInfo("", version)
+	tunnel.Init(buildInfo, make(chan struct{}))
+	// The update ticker runs even with --no-autoupdate and panics without this.
+	updater.Init(buildInfo)
 	app := &cli.App{Name: "cloudflared", Version: version, Commands: tunnel.Commands()}
 	if err := app.Run(args); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "error: %v\n", err)

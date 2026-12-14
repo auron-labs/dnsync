@@ -69,8 +69,10 @@ func TestConnectorRestartsAfterExit(t *testing.T) {
 	connector.Run("crash")
 	expectRecord(t, records, slog.LevelError, "started", "crash")
 	expectRecord(t, records, slog.LevelWarn, "plain output", "")
-	expectRecord(t, records, slog.LevelWarn, "cloudflared exited; restarting", "")
+	expectRecord(t, records, slog.LevelError, "cloudflared exited; restarting", "")
 	expectRecord(t, records, slog.LevelError, "started", "crash")
+	expectRecord(t, records, slog.LevelWarn, "plain output", "")
+	expectRecord(t, records, slog.LevelWarn, "cloudflared exited; restarting", "")
 }
 
 func expectRecord(t *testing.T, records <-chan slog.Record, level slog.Level, message, token string) slog.Record {

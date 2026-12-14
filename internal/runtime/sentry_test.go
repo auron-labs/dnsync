@@ -51,6 +51,9 @@ func TestSentryHandlerReportsRedactedErrorsOnly(t *testing.T) {
 	if strings.Contains(event.Message, "hunter2") {
 		t.Fatalf("message not redacted: %q", event.Message)
 	}
+	if len(event.Exception) != 1 || event.Exception[0].Value != "token=[redacted] [redacted]" {
+		t.Fatalf("unexpected exception: %+v", event.Exception)
+	}
 	for key, value := range event.Contexts["log"] {
 		if s, ok := value.(string); ok && (strings.Contains(s, "hunter2") || strings.Contains(s, "abc")) {
 			t.Fatalf("extra %q not redacted: %q", key, s)
