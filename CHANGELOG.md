@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/auron-labs/dnsync/compare/v0.7.0...v0.7.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **connector:** report initial cloudflared failures to sentry ([069296e](https://github.com/auron-labs/dnsync/commit/069296e5bb2fa790b9ab8d591e0239221453b01b))
+
 ## [0.7.0](https://github.com/auron-labs/dnsync/compare/v0.6.0...v0.7.0) (2026-12-12)
 
 
