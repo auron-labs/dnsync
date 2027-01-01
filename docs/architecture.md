@@ -20,6 +20,7 @@ From these, it works out the changes needed. This pass is called a reconcile.
   together are handled in one pass.
 - When a record's removal grace period ends.
 - After reconnecting to Docker, if the connection dropped.
+- Every 5 minutes, while a container wants a name that another record holds.
 - After a failed pass, on the retry schedule described in
   [When something fails](#when-something-fails).
 
@@ -29,7 +30,9 @@ dnsync creates a record when a container asks for a name that has no record
 on the DNS server.
 
 If the name already has an address or CNAME record that dnsync didn't create,
-dnsync leaves the name alone. Your own records always win.
+dnsync leaves the name alone. Your own records always win. dnsync logs
+`skipping name held by a record dnsync cannot prove it owns`, then checks every
+5 minutes and takes the name if it becomes free.
 
 When a container's address changes, dnsync updates its record straight away.
 
@@ -39,19 +42,22 @@ When a container stops asking for a name, because it was removed, stopped, or
 relabelled, dnsync waits for the removal grace period. The default is 10
 minutes. If the container comes back in that time, nothing changes.
 
-After the grace period, dnsync deletes the record only if it can prove the
-record is still its own:
+What happens next depends on how dnsync recognises its own records:
 
 - On **Technitium DNS Server** and **Cloudflare**, dnsync tags each record with
-  a comment. A record that still carries its comment, and matches the state
-  file, is deleted.
+  a comment. After the grace period, a record that still carries its comment,
+  and matches the state file, is deleted.
 - On **AdGuard Home**, **Pi-hole**, and **TelltaleDNS**, records have no IDs or
-  comments. A record dnsync created looks identical to one you added by hand
-  with the same name and address. So dnsync keeps it and logs
-  `blocked managed record cleanup without provenance`.
+  comments, so dnsync waits longer: at least an hour, or the grace period if
+  that's longer. Then it deletes the record if the name and address still match
+  the state file. If the name has a different address by then, dnsync leaves the
+  record and stops tracking it.
 
-When you delete a blocked record yourself, dnsync notices it's gone and stops
-tracking it.
+If other containers still use the same name and address, the record stays.
+
+When dnsync can't tell which record is its own, it keeps it and logs
+`blocked managed record cleanup without provenance`. Delete the record
+yourself, and dnsync notices it's gone and stops tracking it.
 
 ## Records dnsync won't touch
 

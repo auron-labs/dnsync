@@ -79,7 +79,8 @@ max_backups = 5
 # Time limit for each request to Docker or a DNS server.
 operation_timeout = "10s"
 # How long to wait after a container disappears before removing its records.
-# 0s removes them immediately.
+# 0s removes them immediately. AdGuard Home, Pi-hole, and TelltaleDNS records
+# are always kept for at least an hour.
 removal_grace_period = "10m"
 
 [retry]

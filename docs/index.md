@@ -31,5 +31,5 @@ with Docker Compose and checks that a test container resolves.
   source. dnsync can't tell which address your clients should use.
 - dnsync only changes records it created. Records you added by hand are never
   modified.
-- On AdGuard Home, Pi-hole, and TelltaleDNS, dnsync doesn't delete records for
-  removed containers. It logs a warning so you can delete them.
+- On AdGuard Home, Pi-hole, and TelltaleDNS, dnsync keeps a removed container's
+  record for at least an hour before deleting it.

@@ -234,9 +234,9 @@ func TestExpiredUnsafeCleanupClearsRemovalDeadline(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 1, 8, 0, 0, 0, time.UTC)
 	past := now.Add(-time.Minute)
-	output := contracts.ProviderRef{Type: "adguard", Name: "primary"}
+	output := contracts.ProviderRef{Type: "cloudflare", Name: "primary"}
 	owned := state.Snapshot{ManagedRecords: []state.ManagedRecord{{Output: output, Source: contracts.SourceObjectRef{Provider: contracts.ProviderRef{Type: "docker", Name: "local"}, ID: "ctr"}, Hostname: "app.example.test", Answer: "10.0.0.2", RemoveAfter: &past}}}
-	plan := buildReconcilePlanAt(output, nil, []contracts.VisibleRecord{{Output: output, Hostname: "app.example.test", Answer: "10.0.0.99"}}, owned, now, time.Minute)
+	plan := buildReconcilePlanAt(output, nil, []contracts.VisibleRecord{{Output: output, Hostname: "app.example.test", Answer: "10.0.0.99", Provenance: &contracts.RecordProvenance{RemoteID: "rec-other"}}}, owned, now, time.Minute)
 	if len(plan.Blocked) != 1 || len(plan.NextManaged) != 1 || plan.NextManaged[0].RemoveAfter != nil {
 		t.Fatalf("blocked cleanup retained an expired deadline: %+v", plan)
 	}

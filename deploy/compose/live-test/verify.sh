@@ -178,7 +178,7 @@ wait_for_rewrite() {
 }
 
 copy_container_file() {
-	container_id=$(docker compose -f "$COMPOSE_FILE" ps -q dnsync)
+	container_id=$(docker compose -f "$COMPOSE_FILE" ps -aq dnsync)
 	destination=$2
 	rm -f "$destination"
 	docker cp "$container_id:$1" "$destination" >/dev/null 2>&1
@@ -190,6 +190,13 @@ state_has_removal_deadline() {
 
 state_has_no_removal_deadline() {
 	copy_container_file /var/lib/dnsync/state.json "$STATE_SNAPSHOT_PATH" && ! grep -q '"remove_after"' "$STATE_SNAPSHOT_PATH"
+}
+
+expire_removal_deadline() {
+	copy_container_file /var/lib/dnsync/state.json "$STATE_SNAPSHOT_PATH" || return 1
+	sed 's/"remove_after": "[^"]*"/"remove_after": "2000-01-01T00:00:00Z"/' "$STATE_SNAPSHOT_PATH" >"$STATE_SNAPSHOT_PATH.expired"
+	chmod 600 "$STATE_SNAPSHOT_PATH.expired"
+	docker cp "$STATE_SNAPSHOT_PATH.expired" "$(docker compose -f "$COMPOSE_FILE" ps -aq dnsync):/var/lib/dnsync/state.json" >/dev/null 2>&1
 }
 
 log_file_present() {
@@ -258,8 +265,16 @@ grep -q 'starting dnsync runtime' "$LOG_SNAPSHOT_PATH" || fail "log file sink di
 log_permissions=$(stat -c '%a' "$LOG_SNAPSHOT_PATH" 2>/dev/null || stat -f '%Lp' "$LOG_SNAPSHOT_PATH")
 [ "$log_permissions" = "600" ] || fail "expected rotated log file mode 600, got $log_permissions"
 
-log "verify: deleting the stale managed rewrite"
+log "verify: keeping the stale managed rewrite past the grace period"
 run_compose stop whoami
+wait_until 30 1 "state did not persist the release deadline" state_has_removal_deadline
+sleep 12
+rewrite_present "$MANAGED_DOMAIN" "$MANAGED_ORIGINAL_ANSWER" || fail "dnsync deleted the stale rewrite before its hour was up"
+
+log "verify: deleting the stale managed rewrite once its deadline passes"
+run_compose stop dnsync
+expire_removal_deadline || fail "failed to backdate the release deadline"
+run_compose start dnsync
 wait_until 30 1 "AdGuard did not delete the stale managed rewrite" rewrite_absent "$MANAGED_DOMAIN" "$MANAGED_ORIGINAL_ANSWER"
 
 log "verify: live-test smoke passed"

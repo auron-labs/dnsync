@@ -18,11 +18,11 @@ It can also publish containers through a Cloudflare Tunnel, with the
 
 | DNS server | What dnsync manages | Cleans up after removed containers |
 | --- | --- | --- |
-| AdGuard Home | DNS rewrites | No; it logs a warning so you can remove the record |
-| Pi-hole 6 or later | Local DNS records and CNAMEs | No; it logs a warning so you can remove the record |
-| Technitium DNS Server 15.0 or later | A, AAAA, and CNAME records in one zone | Yes |
-| TelltaleDNS | Local names | No; it logs a warning so you can remove the record |
-| Cloudflare | DNS records in one zone, plus an optional Tunnel | Yes |
+| AdGuard Home | DNS rewrites | Yes, after an hour |
+| Pi-hole 6 or later | Local DNS records and CNAMEs | Yes, after an hour |
+| Technitium DNS Server 15.0 or later | A, AAAA, and CNAME records in one zone | Yes, after 10 minutes |
+| TelltaleDNS | Local names | Yes, after an hour |
+| Cloudflare | DNS records in one zone, plus an optional Tunnel | Yes, after 10 minutes |
 
 [DNS servers](docs/integrations.md) explains the cleanup difference and what
 each server needs.

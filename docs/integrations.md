@@ -8,20 +8,20 @@ settings, see [Outputs](configuration.md#outputs).
 
 | DNS server | What dnsync manages | How dnsync recognises its records | Removes records for removed containers |
 | --- | --- | --- | --- |
-| [AdGuard Home](#adguard-home) | DNS rewrites | State file only | No |
-| [Pi-hole](#pi-hole) | Local DNS records and CNAMEs | State file only | No |
-| [Technitium DNS Server](#technitium-dns-server) | A, AAAA, and CNAME records in one zone | State file and a record comment | Yes |
-| [TelltaleDNS](#telltaledns) | Local names | State file only | No |
-| [Cloudflare](#cloudflare) | A, AAAA, and CNAME records in one zone | State file and a record comment | Yes |
+| [AdGuard Home](#adguard-home) | DNS rewrites | State file only | After an hour |
+| [Pi-hole](#pi-hole) | Local DNS records and CNAMEs | State file only | After an hour |
+| [Technitium DNS Server](#technitium-dns-server) | A, AAAA, and CNAME records in one zone | State file and a record comment | After the grace period |
+| [TelltaleDNS](#telltaledns) | Local names | State file only | After an hour |
+| [Cloudflare](#cloudflare) | A, AAAA, and CNAME records in one zone | State file and a record comment | After the grace period |
 
-Where dnsync can only use its state file, it can't prove that a record is still
-the one it created. You might have deleted it and added an identical one by
-hand. So when a container goes away, dnsync keeps the record and logs
-`blocked managed record cleanup without provenance` with the record's name.
-Delete the record on the DNS server, and dnsync stops tracking it.
+Where dnsync can only use its state file, it recognises a record by its name
+and address. It waits until the container has been gone for an hour, or for the
+[removal grace period](configuration.md#runtime) if that's longer, then deletes
+the record if both still match. If you replaced one of dnsync's records with an
+identical one of your own, dnsync deletes that too.
 
-Where dnsync can tag records with a comment, it deletes them itself after the
-[removal grace period](configuration.md#runtime). The comment is
+Where dnsync can tag records with a comment, it deletes them after the removal
+grace period. The comment is
 `dnsync:managed-by=` followed by the installation ID from your
 [state file](data-model.md).
 
@@ -30,6 +30,19 @@ Where dnsync can tag records with a comment, it deletes them itself after the
 Every container's records go to every enabled output. To send a container's
 records to only some kinds of server, label it with `dnsync.only` or
 `dnsync.except` and the output types, such as `dnsync.only=cloudflare`. See [Container labels](configuration.md#container-labels).
+
+## Using several Docker hosts
+
+Run one dnsync on each host, each with its own state file, pointing at the same
+DNS server. Use each name on only one host at a time.
+
+When you move a container to another host, the old host's dnsync deletes its
+record once the wait above is over. The new host's dnsync checks every 5
+minutes, and creates its own record when the name is free.
+
+To move the name sooner, delete the old record on the DNS server, then restart
+dnsync on the new host. Delete it yourself, too, if dnsync no longer runs on the
+old host.
 
 ## AdGuard Home
 
@@ -49,8 +62,7 @@ password_ref = "ENV:ADGUARD_PASSWORD"
 
 **Good to know:**
 
-- dnsync doesn't delete rewrites for removed containers. Delete them in
-  AdGuard Home when you see the warning.
+- Rewrites for removed containers are deleted after an hour.
 - If you switch off a rewrite that dnsync manages, dnsync leaves it switched
   off.
 - If two identical rewrites exist, dnsync won't change either. Delete one to
@@ -76,8 +88,7 @@ password_ref = "ENV:PIHOLE_PASSWORD"
 
 **Good to know:**
 
-- dnsync doesn't delete records for removed containers. Delete them in Pi-hole
-  when you see the warning.
+- Records for removed containers are deleted after an hour.
 - Pi-hole restarts its DNS service whenever a CNAME changes, so DNS is briefly
   unavailable. Address records change without a restart.
 - Pi-hole won't accept changes to local DNS records while they're set through
@@ -144,8 +155,7 @@ api_key_ref = "ENV:TELLTALEDNS_API_KEY"
 
 **Good to know:**
 
-- dnsync doesn't delete names for removed containers. Delete them in
-  TelltaleDNS when you see the warning.
+- Names for removed containers are deleted after an hour.
 - Other record types on the same name, such as TXT or MX, are kept when dnsync
   changes the name's address.
 - Names defined in TelltaleDNS's config files are read-only. dnsync can see

@@ -146,18 +146,14 @@ dnsync watches Docker and reacts within moments of a change.
 dnsync updates `whoami.home.arpa` to answer `192.168.1.60` straight away.
 
 **Remove it.** Stop the container with `docker compose stop whoami`. dnsync
-waits 10 minutes before removing a record, so a quick restart doesn't make the
-name disappear. You can change this with `removal_grace_period` in
-[`[runtime]`](configuration.md#runtime).
+waits before removing its record, so a quick restart doesn't make the name
+disappear. The wait depends on your DNS server:
 
-What happens next depends on your DNS server:
-
-- Cloudflare and Technitium DNS Server: dnsync deletes the record.
-- AdGuard Home, Pi-hole, and TelltaleDNS: dnsync keeps the record and logs
-  `blocked managed record cleanup without provenance`. These servers can't
-  tell dnsync's records apart from ones you created, so dnsync won't delete
-  them on its own. Delete the record on the DNS server and dnsync stops
-  tracking it.
+- Cloudflare and Technitium DNS Server: 10 minutes. You can change this with
+  `removal_grace_period` in [`[runtime]`](configuration.md#runtime).
+- AdGuard Home, Pi-hole, and TelltaleDNS: an hour, or `removal_grace_period` if
+  that's longer. These servers can't tell dnsync's records apart from ones you
+  created, so dnsync is more careful with them.
 
 Renaming a container works the same way: dnsync creates the new name, and
 the old name goes through the removal steps above.

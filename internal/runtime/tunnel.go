@@ -395,24 +395,42 @@ func (a *App) nextRemovalDeadline() (time.Time, error) {
 	return earliest, nil
 }
 
-func (a *App) runRemovalDeadlineOnly(ctx context.Context) error {
+// nextScheduledPass returns when the next pass is due without a source event,
+// and its reason. The time is zero when none is needed.
+func (a *App) nextScheduledPass() (time.Time, string, error) {
+	due, err := a.nextRemovalDeadline()
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	for _, held := range a.heldNames {
+		if len(held) == 0 {
+			continue
+		}
+		if recheck := time.Now().Add(heldNameRecheckInterval); due.IsZero() || recheck.Before(due) {
+			return recheck, "held_name_recheck", nil
+		}
+	}
+	return due, "removal_deadline", nil
+}
+
+func (a *App) runScheduledOnly(ctx context.Context) error {
 	retryBackoff := a.deps.Retry.newBackOff()
 	for {
-		deadline, err := a.nextRemovalDeadline()
+		due, reason, err := a.nextScheduledPass()
 		if err != nil {
 			return err
 		}
-		if deadline.IsZero() {
+		if due.IsZero() {
 			<-ctx.Done()
 			return ctx.Err()
 		}
-		timer := time.NewTimer(time.Until(deadline))
+		timer := time.NewTimer(time.Until(due))
 		select {
 		case <-ctx.Done():
 			stopTimer(timer)
 			return ctx.Err()
 		case <-timer.C:
-			failed, err := a.runReconcile(ctx, "removal_deadline")
+			failed, err := a.runReconcile(ctx, reason)
 			if err != nil {
 				return err
 			}

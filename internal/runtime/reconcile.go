@@ -24,6 +24,7 @@ type ReconcileInput struct {
 type ReconcileResult struct {
 	Next        state.Snapshot
 	Ambiguities []*VisibleRecordAmbiguousError
+	Held        []HeldName
 }
 
 type outputMutationError struct {
@@ -64,7 +65,7 @@ func reconcileOutput(ctx context.Context, input ReconcileInput, persist func(sta
 
 	// The plan leaves ambiguous records untouched, so the rest is still applied.
 	next, _, err := applyReconcilePlan(ctx, input.Output, input.Owned, plan, now, persist)
-	result := ReconcileResult{Next: next, Ambiguities: plan.Ambiguities}
+	result := ReconcileResult{Next: next, Ambiguities: plan.Ambiguities, Held: plan.Held}
 	if err != nil {
 		return result, outputMutationError{provider: input.Output.Provider(), err: err}
 	}
@@ -113,6 +114,7 @@ func logReconcilePlan(ctx context.Context, input ReconcileInput, plan reconcileP
 		"next_managed", len(plan.NextManaged),
 		"blocked_cleanup", len(plan.Blocked),
 		"ambiguities", len(plan.Ambiguities),
+		"held", len(plan.Held),
 	)
 	for _, record := range plan.Blocked {
 		input.Logger.Warn("blocked managed record cleanup without provenance", "output", providerKey(input.Output.Provider()), "hostname", record.Hostname, "answer", record.Answer, "source_id", record.Source.ID)

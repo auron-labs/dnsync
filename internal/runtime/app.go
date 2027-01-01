@@ -18,6 +18,10 @@ import (
 	"github.com/auron-labs/dnsync/internal/state"
 )
 
+// heldNameRecheckInterval is how often dnsync checks again for a name that
+// another record holds. Nothing in Docker signals when such a name is released.
+const heldNameRecheckInterval = 5 * time.Minute
+
 var errSourceWatchClosed = errors.New("source watch closed")
 
 type App struct {
@@ -33,6 +37,8 @@ type App struct {
 	// failing is set while consecutive passes fail, so only the first failure
 	// is logged at error level.
 	failing bool
+	// heldNames is the hostnames each output could not take in its latest pass.
+	heldNames map[contracts.ProviderRef]map[string]struct{}
 }
 
 func New(cfg config.Config) *App {
@@ -283,6 +289,7 @@ func (a *App) reconcileOnce(ctx context.Context) error {
 			failedOutputs[output.Provider()] = true
 		}
 
+		a.trackHeldNames(output.Provider(), result.Held)
 		owned = result.Next
 	}
 	// Removing expired tunnel ingress follows the DNS changes on the tunnel's
@@ -297,6 +304,31 @@ func (a *App) reconcileOnce(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// trackHeldNames replaces the held names for output and warns about the ones
+// that were not held in its previous pass.
+func (a *App) trackHeldNames(output contracts.ProviderRef, held []HeldName) {
+	current := make(map[string]struct{}, len(held))
+	for _, name := range held {
+		hostname := normalizeHostname(name.Desired.Hostname)
+		if _, tracked := current[hostname]; tracked {
+			continue
+		}
+		current[hostname] = struct{}{}
+		if _, warned := a.heldNames[output][hostname]; warned {
+			continue
+		}
+		answers := make([]string, 0, len(name.Visible))
+		for _, record := range name.Visible {
+			answers = append(answers, record.Answer)
+		}
+		a.deps.Logger.Warn("skipping name held by a record dnsync cannot prove it owns", "output", providerKey(output), "hostname", name.Desired.Hostname, "answer", name.Desired.Answer, "held_by", answers, "source_id", name.Desired.Source.ID, "recheck_interval", heldNameRecheckInterval)
+	}
+	if a.heldNames == nil {
+		a.heldNames = make(map[contracts.ProviderRef]map[string]struct{})
+	}
+	a.heldNames[output] = current
 }
 
 func filterDesiredForOutput(desired []contracts.DesiredRecord, output contracts.ProviderRef) []contracts.DesiredRecord {
@@ -379,7 +411,7 @@ func (a *App) runSteadyState(ctx context.Context) error {
 	}
 
 	if len(watchers) == 0 {
-		return a.runRemovalDeadlineOnly(ctx)
+		return a.runScheduledOnly(ctx)
 	}
 
 	events := make(chan sourceWatchEvent, len(watchers)+1)
@@ -393,27 +425,24 @@ func (a *App) runSteadyState(ctx context.Context) error {
 		reconnectBackoffs[i] = a.deps.Retry.newBackOff()
 		a.startSourceWatch(ctx, i, watchable, events)
 	}
-	var removalTimer *time.Timer
-	var removalTimerC <-chan time.Time
-	refreshRemovalTimer := func() {
-		stopTimer(removalTimer)
-		removalTimer = nil
-		removalTimerC = nil
-		deadline, err := a.nextRemovalDeadline()
-		if err != nil || deadline.IsZero() {
+	var scheduledTimer *time.Timer
+	var scheduledTimerC <-chan time.Time
+	var scheduledReason string
+	refreshScheduledTimer := func() {
+		stopTimer(scheduledTimer)
+		scheduledTimer, scheduledTimerC = nil, nil
+		due, reason, err := a.nextScheduledPass()
+		if err != nil || due.IsZero() {
 			if err != nil {
-				a.deps.Logger.Warn("could not schedule removal grace deadline", "error", err)
+				a.deps.Logger.Warn("could not schedule the next reconcile", "error", err)
 			}
 			return
 		}
-		delay := time.Until(deadline)
-		if delay < 0 {
-			delay = 0
-		}
-		removalTimer = time.NewTimer(delay)
-		removalTimerC = removalTimer.C
+		scheduledTimer = time.NewTimer(max(time.Until(due), 0))
+		scheduledTimerC = scheduledTimer.C
+		scheduledReason = reason
 	}
-	// After a failed pass, the retry timer replaces the removal timer: a due
+	// After a failed pass, the retry timer replaces the scheduled one: a due
 	// deadline whose change keeps failing would otherwise fire again at once.
 	retryBackoff := a.deps.Retry.newBackOff()
 	var retryTimer *time.Timer
@@ -426,14 +455,14 @@ func (a *App) runSteadyState(ctx context.Context) error {
 		stopTimer(retryTimer)
 		retryTimer, retryTimerC = nil, nil
 		if failed {
-			stopTimer(removalTimer)
-			removalTimer, removalTimerC = nil, nil
+			stopTimer(scheduledTimer)
+			scheduledTimer, scheduledTimerC = nil, nil
 			retryTimer = time.NewTimer(retryBackoff.NextBackOff())
 			retryTimerC = retryTimer.C
 			return nil
 		}
 		retryBackoff.Reset()
-		refreshRemovalTimer()
+		refreshScheduledTimer()
 		return nil
 	}
 	if err := runPass("watch_startup_handoff"); err != nil {
@@ -447,7 +476,7 @@ func (a *App) runSteadyState(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			stopTimer(watchHintTimer)
-			stopTimer(removalTimer)
+			stopTimer(scheduledTimer)
 			stopTimer(retryTimer)
 			return ctx.Err()
 		case <-retryTimerC:
@@ -455,10 +484,9 @@ func (a *App) runSteadyState(ctx context.Context) error {
 			if err := runPass("retry"); err != nil {
 				return err
 			}
-		case <-removalTimerC:
-			removalTimer = nil
-			removalTimerC = nil
-			if err := runPass("removal_deadline"); err != nil {
+		case <-scheduledTimerC:
+			scheduledTimer, scheduledTimerC = nil, nil
+			if err := runPass(scheduledReason); err != nil {
 				return err
 			}
 		case <-watchHintTimerC:

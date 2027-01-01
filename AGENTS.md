@@ -44,7 +44,7 @@ CI also runs GoReleaser config validation via `goreleaser check`; run it locally
 - Runtime startup flow in `internal/runtime/app.go`: validate config, resolve secrets, build dependencies/providers, create the state store, run startup reconcile, then watch sources for reconcile hints.
 - Provider contracts are in `internal/contracts`; the default registry wires source `docker` and outputs `adguard` and `cloudflare` in `internal/runtime/factories.go`.
 - Reconciliation safety is central: only mutate records supported by daemon-owned state/provenance, persist state after successful mutations, and preserve ambiguous/manual records instead of guessing.
-- AdGuard visible rewrite listings do not expose unique provenance, so same-key stale cleanup must stay conservative; the live test intentionally skips destructive stale-delete assertions for AdGuard.
+- AdGuard, Pi-hole, and TelltaleDNS listings do not expose provenance, so a stale record there is released only after its container has been gone for at least an hour, and deleted only when exactly one visible record matches the owned hostname and answer and no other container uses it.
 - State is a local JSON ownership snapshot written through `internal/state.Store` with `0600` atomic writes.
 
 ## Config And Provider Gotchas

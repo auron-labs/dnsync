@@ -233,7 +233,7 @@ Logs always go to standard output. Startup errors go to standard error.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `removal_grace_period` | `10m` | How long dnsync waits after a container disappears before removing its records. A container that comes back in time keeps its records. `0s` removes them immediately. Changes to existing records aren't delayed. |
+| `removal_grace_period` | `10m` | How long dnsync waits after a container disappears before removing its records. A container that comes back in time keeps its records. `0s` removes them immediately. On AdGuard Home, Pi-hole, and TelltaleDNS, dnsync always waits at least an hour. Changes to existing records aren't delayed. |
 | `operation_timeout` | `10s` | Time limit for each individual request to Docker or a DNS server. |
 
 Durations use Go syntax, such as `30s`, `10m`, or `1h30m`.
