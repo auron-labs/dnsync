@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -515,6 +516,76 @@ func TestReconcilePlanCreatesAtMostOneRecordPerEmptyNormalizedHostname(t *testin
 	}
 	if got := plan.Creates[0].Source.ID; got != "container-a" {
 		t.Fatalf("expected deterministic create selection, got source %q", got)
+	}
+}
+
+func TestExpiredRecordWithoutProvenanceIsReleased(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 8, 1, 8, 0, 0, 0, time.UTC)
+	past, future := now.Add(-time.Minute), now.Add(time.Minute)
+	provider := contracts.ProviderRef{Type: "telltaledns", Name: "primary"}
+	source := func(id string) contracts.SourceObjectRef {
+		return contracts.SourceObjectRef{Provider: contracts.ProviderRef{Type: "docker", Name: "local"}, ID: id, DisplayName: id}
+	}
+	managed := func(id string, removeAfter *time.Time) state.ManagedRecord {
+		return state.ManagedRecord{Output: provider, Source: source(id), Hostname: "app.local", Answer: "10.0.0.10", RemoveAfter: removeAfter}
+	}
+	visible := func(answers ...string) []contracts.VisibleRecord {
+		records := make([]contracts.VisibleRecord, 0, len(answers))
+		for _, answer := range answers {
+			records = append(records, contracts.VisibleRecord{Output: provider, Hostname: "app.local", Answer: answer})
+		}
+		return records
+	}
+
+	tests := []struct {
+		name        string
+		owned       []state.ManagedRecord
+		desired     []contracts.DesiredRecord
+		visible     []contracts.VisibleRecord
+		wantDeleted []string
+		wantOwners  []string
+	}{
+		{name: "deletes only its own answer", owned: []state.ManagedRecord{managed("gone", &past)}, visible: visible("10.0.0.10", "10.0.0.99"), wantDeleted: []string{"10.0.0.10"}},
+		{name: "forgets a name that now has another answer", owned: []state.ManagedRecord{managed("gone", &past)}, visible: visible("10.0.0.99")},
+		{name: "deletes a record shared by removed containers once", owned: []state.ManagedRecord{managed("gone", &past), managed("gone-too", &past)}, visible: visible("10.0.0.10"), wantDeleted: []string{"10.0.0.10"}},
+		{name: "keeps a record another container still wants", owned: []state.ManagedRecord{managed("gone", &past), managed("live", nil)}, desired: []contracts.DesiredRecord{{Hostname: "app.local", Answer: "10.0.0.10", Source: source("live")}}, visible: visible("10.0.0.10"), wantOwners: []string{"live"}},
+		{name: "keeps a record another container may return to", owned: []state.ManagedRecord{managed("gone", &past), managed("restarting", &future)}, visible: visible("10.0.0.10"), wantOwners: []string{"restarting"}},
+		{name: "keeps identical duplicates", owned: []state.ManagedRecord{managed("gone", &past)}, visible: visible("10.0.0.10", "10.0.0.10"), wantOwners: []string{"gone"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			output := &reconcileFakeOutput{provider: provider}
+			result, err := ReconcileOutput(t.Context(), ReconcileInput{
+				Output:  output,
+				Desired: tc.desired,
+				Visible: tc.visible,
+				Owned:   state.Snapshot{ManagedRecords: tc.owned},
+				Now:     func() time.Time { return now },
+				Grace:   10 * time.Minute,
+			})
+			if err != nil {
+				t.Fatalf("reconcile output: %v", err)
+			}
+
+			deleted := make([]string, 0, len(output.deleted))
+			owners := make([]string, 0, len(result.Next.ManagedRecords))
+			for _, record := range output.deleted {
+				deleted = append(deleted, record.Answer)
+			}
+			for _, record := range result.Next.ManagedRecords {
+				owners = append(owners, record.Source.ID)
+			}
+			if !slices.Equal(deleted, tc.wantDeleted) {
+				t.Errorf("deleted answers = %v, want %v", deleted, tc.wantDeleted)
+			}
+			if !slices.Equal(owners, tc.wantOwners) {
+				t.Errorf("remaining owners = %v, want %v", owners, tc.wantOwners)
+			}
+		})
 	}
 }
 

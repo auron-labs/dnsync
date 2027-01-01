@@ -34,7 +34,7 @@ What it covers by default:
 - restart recovery
 - persisted removal grace and cancellation when the workload returns
 - dual stdout/file logging, `0600` log permissions, and the configured rotation settings
-- stale AdGuard rewrite deletion after the removal grace period
+- stale AdGuard rewrite kept past the removal grace period, then deleted once its hour-long deadline passes
 
 Cleanup defaults to `docker compose -f deploy/compose/live-test/compose.yaml down -v` on exit and removes the temporary runtime bind-mount directories. Keep the stack running only when you need to inspect it:
 
@@ -61,7 +61,7 @@ Docker so the test can preserve the daemon's `0600` permissions.
 
 ## Scope note
 
-The live harness verifies deletion of one stale AdGuard rewrite matching the hostname/answer in daemon state. AdGuard Home exposes no stable rewrite ID, so this policy can delete an indistinguishable manual replacement. Same-key duplicates remain blocked and are not covered by the harness.
+The live harness verifies deletion of one stale AdGuard rewrite matching the hostname/answer in daemon state. It backdates the persisted deadline while dnsync is stopped instead of waiting out the hour. AdGuard Home exposes no stable rewrite ID, so this policy can delete an indistinguishable manual replacement. Same-key duplicates remain blocked and are not covered by the harness.
 
 ## Why The Sample Labels Look Like This
 

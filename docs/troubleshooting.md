@@ -17,9 +17,12 @@ with your container's name. The `reason` and `hint` fields say what's wrong.
 
 If no such line appears, check these:
 
-- **The name already has a record.** dnsync never replaces a record you
-  created. Delete yours, then restart dnsync or the container, and dnsync
-  creates its own.
+- **The name already has a record.** dnsync logs
+  `skipping name held by a record dnsync cannot prove it owns`, with the
+  record's address in `held_by`. It may be a record you created, or one from
+  dnsync on another host that hasn't
+  [released the name](integrations.md#using-several-docker-hosts) yet. Delete
+  the record, and dnsync creates its own within 5 minutes.
 - **`dnsync.only` or `dnsync.except` rules out the output.** The record only
   goes to outputs those labels allow.
 - **The container belongs to an excluded Compose project.** Check
@@ -31,21 +34,18 @@ If no such line appears, check these:
 
 ## Records for removed containers aren't deleted
 
-This is expected in two cases.
+**The wait hasn't ended.** dnsync waits 10 minutes by default before removing a
+record from Technitium DNS Server or Cloudflare, and at least an hour on
+AdGuard Home, Pi-hole, and TelltaleDNS.
+[Removing records](architecture.md#removing-records) explains why. Change the
+wait with [`removal_grace_period`](configuration.md#runtime); the hour is a
+minimum.
 
-**The grace period hasn't ended.** dnsync waits 10 minutes by default before
-removing a record. Change this with
-[`removal_grace_period`](configuration.md#runtime).
-
-**The DNS server is AdGuard Home, Pi-hole, or TelltaleDNS.** dnsync can't
-prove a record on these servers is still its own, so it keeps the record and
-logs `blocked managed record cleanup without provenance`. Delete the record on
-the DNS server. dnsync then stops tracking it.
-[Removing records](architecture.md#removing-records) explains why.
-
-On Technitium DNS Server and Cloudflare, dnsync only deletes records that still
-carry its `dnsync:managed-by=` comment. If someone removed the comment, delete
-the record yourself.
+**dnsync logs `blocked managed record cleanup without provenance`.** It can't
+tell whether the record is its own. On Technitium DNS Server and Cloudflare,
+the record lost its `dnsync:managed-by=` comment. On the other servers, two
+identical records exist. Delete the record yourself, and dnsync stops tracking
+it.
 
 ## dnsync exits at startup
 

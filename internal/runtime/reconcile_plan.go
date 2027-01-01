@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -8,6 +9,11 @@ import (
 	"github.com/auron-labs/dnsync/internal/contracts"
 	"github.com/auron-labs/dnsync/internal/state"
 )
+
+// unprovenReleaseDelay is the shortest time a container must have been gone
+// before its record is released on an output that reports no provenance. There
+// a matching name and answer are the only evidence that the record is dnsync's.
+const unprovenReleaseDelay = time.Hour
 
 type reconcilePlan struct {
 	Creates      []contracts.DesiredRecord
@@ -19,6 +25,7 @@ type reconcilePlan struct {
 	KeepDrops    map[string]state.ManagedRecord
 	Ambiguities  []*VisibleRecordAmbiguousError
 	Blocked      []state.ManagedRecord
+	Held         []HeldName
 	NextManaged  []state.ManagedRecord
 	AppliedIndex map[string]state.ManagedRecord
 }
@@ -26,6 +33,13 @@ type reconcilePlan struct {
 type reconcileDeleteCall struct {
 	Visible contracts.VisibleRecord
 	Managed state.ManagedRecord
+}
+
+// HeldName is a desired name that existing records occupy and that dnsync
+// cannot prove it owns.
+type HeldName struct {
+	Desired contracts.DesiredRecord
+	Visible []contracts.VisibleRecord
 }
 
 func buildReconcilePlan(output contracts.ProviderRef, desired []contracts.DesiredRecord, visible []contracts.VisibleRecord, owned state.Snapshot) reconcilePlan {
@@ -218,6 +232,21 @@ func buildReconcilePlanAt(output contracts.ProviderRef, desired []contracts.Desi
 		}
 	}
 
+	for _, lineage := range desiredLineages {
+		d := desiredByLineage[lineage]
+		records := visibleByHostname[normalizeHostname(d.Hostname)]
+		// Duplicates are reported as ambiguities instead.
+		handled := slices.ContainsFunc(records, func(v contracts.VisibleRecord) bool {
+			key := visibleRecordKey(v.Hostname, v.Answer)
+			_, matched := matchedVisibleKeys[key]
+			return matched || len(visibleByKey[key]) > 1
+		})
+		if len(records) > 0 && !handled {
+			pl.Held = append(pl.Held, HeldName{Desired: d, Visible: records})
+		}
+	}
+
+	var expired []state.ManagedRecord
 	for lineage, m := range ownedByLineage {
 		if _, matched := matchedOwnedLineages[lineage]; matched {
 			continue
@@ -225,19 +254,36 @@ func buildReconcilePlanAt(output contracts.ProviderRef, desired []contracts.Desi
 		if _, keep := desiredByLineage[lineage]; keep {
 			continue
 		}
-		if grace > 0 && (m.RemoveAfter == nil || m.RemoveAfter.After(now)) {
+		delay := grace
+		if lacksProvenance(m, visibleByHostname[normalizeHostname(m.Hostname)]) {
+			delay = max(grace, unprovenReleaseDelay)
+		}
+		if delay > 0 && (m.RemoveAfter == nil || m.RemoveAfter.After(now)) {
 			if m.RemoveAfter == nil {
-				deadline := now.Add(grace)
+				deadline := now.Add(delay)
 				m.RemoveAfter = &deadline
 			}
 			pl.NextManaged = append(pl.NextManaged, m)
+			matchedVisibleKeys[visibleRecordKey(m.Hostname, m.Answer)] = struct{}{}
+			continue
+		}
+		expired = append(expired, m)
+	}
+
+	for _, m := range expired {
+		key := visibleRecordKey(m.Hostname, m.Answer)
+		if _, inUse := matchedVisibleKeys[key]; inUse {
+			// Containers can share a name and answer, so the record outlives
+			// this one's claim to it.
+			pl.Drops = append(pl.Drops, m)
 			continue
 		}
 		if visible, ok := staleOwnedDeleteVisibleRecord(owned.InstallationID, m, visibleByKey, visibleByHostname); ok {
+			matchedVisibleKeys[key] = struct{}{}
 			pl.Deletes = append(pl.Deletes, reconcileDeleteCall{Visible: visible, Managed: m})
 			continue
 		}
-		if shouldRetainManagedRecordWithoutProof(m, visibleByHostname) {
+		if shouldRetainManagedRecordWithoutProof(m, visibleByKey, visibleByHostname) {
 			// The record remains owned for safety, but this cleanup cannot be
 			// proven. Do not retain an already-expired deadline: doing so would
 			// schedule immediate reconciles forever.
@@ -279,14 +325,17 @@ func buildReconcilePlanAt(output contracts.ProviderRef, desired []contracts.Desi
 func staleOwnedDeleteVisibleRecord(installationID string, managed state.ManagedRecord, visibleByKey, visibleByHostname map[string][]contracts.VisibleRecord) (contracts.VisibleRecord, bool) {
 	key := visibleRecordKey(managed.Hostname, managed.Answer)
 	matches := visibleByKey[key]
+	hostnameMatches := visibleByHostname[normalizeHostname(managed.Hostname)]
 	if len(matches) == 1 {
 		visible := matches[0]
 		if hasCurrentRecordOwnership(installationID, managed, visible) {
 			return visible, true
 		}
+		if lacksProvenance(managed, hostnameMatches) {
+			return visible, true
+		}
 	}
 	if len(matches) == 0 {
-		hostnameMatches := visibleByHostname[normalizeHostname(managed.Hostname)]
 		if len(hostnameMatches) == 1 && hasCurrentRecordOwnership(installationID, managed, hostnameMatches[0]) {
 			return hostnameMatches[0], true
 		}
@@ -295,8 +344,22 @@ func staleOwnedDeleteVisibleRecord(installationID string, managed state.ManagedR
 	return contracts.VisibleRecord{}, false
 }
 
-func shouldRetainManagedRecordWithoutProof(managed state.ManagedRecord, visibleByHostname map[string][]contracts.VisibleRecord) bool {
-	return len(visibleByHostname[normalizeHostname(managed.Hostname)]) > 0
+func shouldRetainManagedRecordWithoutProof(managed state.ManagedRecord, visibleByKey, visibleByHostname map[string][]contracts.VisibleRecord) bool {
+	hostnameMatches := visibleByHostname[normalizeHostname(managed.Hostname)]
+	if lacksProvenance(managed, hostnameMatches) {
+		// With no record left at the managed answer, whatever holds the name now
+		// is not the record dnsync created.
+		return len(visibleByKey[visibleRecordKey(managed.Hostname, managed.Answer)]) > 0
+	}
+	return len(hostnameMatches) > 0
+}
+
+// lacksProvenance reports whether the output gives no way to prove who created
+// the records at a managed record's name, as opposed to proof that is missing
+// or belongs to someone else.
+func lacksProvenance(managed state.ManagedRecord, hostnameMatches []contracts.VisibleRecord) bool {
+	return len(hostnameMatches) > 0 && !hasRecordProvenance(managed.Provenance) &&
+		!slices.ContainsFunc(hostnameMatches, func(v contracts.VisibleRecord) bool { return hasRecordProvenance(v.Provenance) })
 }
 
 func canUpdateOwnedVisibleRecord(installationID string, owned state.ManagedRecord, visible contracts.VisibleRecord, matchedByHostnameOnly bool) bool {
