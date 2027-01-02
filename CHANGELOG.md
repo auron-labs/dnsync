@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.2](https://github.com/auron-labs/dnsync/compare/v0.7.1...v0.7.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **runtime:** release names when a container moves to another host ([3a50910](https://github.com/auron-labs/dnsync/commit/3a509101fad9175bc70bb41a6baf251a251c331e))
+* **runtime:** release names when a container moves to another host ([1aea0d8](https://github.com/auron-labs/dnsync/commit/1aea0d89e8f007641276d6186a6f37624a752c56))
+
 ## [0.7.1](https://github.com/auron-labs/dnsync/compare/v0.7.0...v0.7.1) (2026-12-14)
 
 
